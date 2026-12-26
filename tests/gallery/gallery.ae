@@ -49,6 +49,8 @@ struct Book {
     checks: int
     failed: int
     bytes: int
+    code: string     // this file's own text, to find the line a picture was made at
+    part: string     // the function the section being made is in
 }
 
 now() -> long { return time.now_ms() }
@@ -65,7 +67,36 @@ check(b: *Book, name: string, ok: bool) {
     }
 }
 
-section(b: *Book, id: string, title: string, lead: string) {
+// A link to the code that made a picture: the line of this file, on main,
+// that has the picture's title in it, looked for from where its section's
+// function starts; that function's first line if it cannot be found.
+made_at(b: *Book, title: string) -> string {
+    from = string.index_of(b.code, "\n${b.part}(b: *Book") + 1
+    at = string.index_of_from(b.code, "\"${title}\"", from)
+    // a title with a number in it is written with the number's name: find
+    // the words before it ("Turned ${...") or the word after it ("...} &times;")
+    cut = string.length(title)
+    while at < 0 && cut > 0 {
+        cut = cut - 1
+        if string.char_at(title, cut) == 32 { at = string.index_of_from(b.code, "\"${string.substring(title, 0, cut)} \${", from) }
+    }
+    if at < 0 {
+        sp = string.index_of(title, " ")
+        if sp > 0 {
+            rest = string.substring(title, sp + 1, string.length(title))
+            sp2 = string.index_of(rest, " ")
+            if sp2 > 0 { rest = string.substring(rest, 0, sp2) }
+            at = string.index_of_from(b.code, "} ${rest}", from)
+        }
+    }
+    if at < 0 { at = from }
+    line = 1
+    for (i = 0; i < at; i++) { if string.char_at(b.code, i) == 10 { line = line + 1 } }
+    return "https://github.com/aether-lang-dev/ae2d/blob/main/tests/gallery/gallery.ae#L${line}"
+}
+
+section(b: *Book, id: string, title: string, lead: string, part: string) {
+    b.part = part
     if b.shots > 0 { _c = strbuilder.append(b.sb, "</div></section>\n") }
     _s = strbuilder.append(b.sb, "<section id=\"${id}\"><h2>${title}</h2><p class=\"lead\">${lead}</p><div class=\"grid\">\n")
     println("== ${title}")
@@ -81,14 +112,14 @@ shot(b: *Book, px: ptr, w: int, h: int, ground: int, shown: int, title: string, 
     if shown > 0 { style = " style=\"width:${shown}px\"" }
     crisp = ""
     if shown > w { crisp = " class=\"crisp\"" }
-    _a = strbuilder.append(b.sb, "<figure><img${crisp}${style} width=\"${w}\" height=\"${h}\" alt=\"${title}\" src=\"data:image/png;base64,")
+    _a = strbuilder.append(b.sb, "<figure><a href=\"${made_at(b, title)}\" target=\"_blank\" rel=\"noopener\" title=\"The code that made this picture\"><img${crisp}${style} width=\"${w}\" height=\"${h}\" alt=\"${title}\" src=\"data:image/png;base64,")
     _b = strbuilder.append(b.sb, encoding.base64_encode_padded(string.bytes(file)))
     took = ""
     if ms >= 0 {
         took = "<span class=\"ms\">${ms} ms</span>"
         _t = strbuilder.append(b.times, "<tr><td>${title}</td><td>${w} &times; ${h}</td><td class=\"n\">${ms}</td></tr>\n")
     }
-    _c = strbuilder.append(b.sb, "\"><figcaption><h3>${title} ${took}</h3><p>${note}</p><ul>")
+    _c = strbuilder.append(b.sb, "\"></a><figcaption><h3>${title} ${took}</h3><p>${note}</p><ul>")
     _d = strbuilder.append(b.sb, strbuilder.finish(b.notes))
     _e = strbuilder.append(b.sb, "</ul></figcaption></figure>\n")
     b.notes = strbuilder.new(1024)
@@ -159,7 +190,7 @@ frame(px: ptr, w: int, h: int, x0: int, y0: int, x1: int, y1: int, r: int, g: in
 // ---------------------------------------------------------------- as baked
 
 as_baked(b: *Book) -> int {
-    section(b, "baked", "The tiger, as baked", "The <a href=\"https://commons.wikimedia.org/wiki/File:Ghostscript_Tiger.svg\">Ghostscript tiger</a> (GPL test data, tests/gpl) is here as Aether source: 305 records of flattened paths, written by ae2d.scenecode from the SVG. The program that drew this page imports ae2d and Aether's standard library, and no SVG reader.")
+    section(b, "baked", "The tiger, as baked", "The <a href=\"https://commons.wikimedia.org/wiki/File:Ghostscript_Tiger.svg\">Ghostscript tiger</a> (GPL test data, tests/gpl) is here as Aether source: 305 records of flattened paths, written by ae2d.scenecode from the SVG. The program that drew this page imports ae2d and Aether's standard library, and no SVG reader.", "as_baked")
     s = tiger_in(800, 800, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
     d, ms = paint(s, 800, 800)
     fills, lines, rows, looked = draw.draw_work(d)
@@ -176,7 +207,7 @@ as_baked(b: *Book) -> int {
 // ------------------------------------------------------------------- sizes
 
 sizes(b: *Book, share: int) {
-    section(b, "sizes", "Sizes", "One set of records at any size: the transform is a scale, and coverage is worked out for the pixels there are. Shown at their own size.")
+    section(b, "sizes", "Sizes", "One set of records at any size: the transform is a scale, and coverage is worked out for the pixels there are. Shown at their own size.", "sizes")
     for (k = 0; k < 6; k++) {
         w = 16 << k
         z = w / SIDE
@@ -202,7 +233,7 @@ turned(deg: float, z: float, w: int) -> ptr {
 }
 
 transforms(b: *Book) {
-    section(b, "transforms", "Transforms in the plane", "This is the package itself. A transform is six numbers (a b c d e f) and transforms nest: a shape is drawn in its own, inside its parent's. Turning, scaling, mirroring and shearing are all that six numbers can say, and all of them are exact: the points are transformed and coverage is worked out afterwards, so nothing is resampled.")
+    section(b, "transforms", "Transforms in the plane", "This is the package itself. A transform is six numbers (a b c d e f) and transforms nest: a shape is drawn in its own, inside its parent's. Turning, scaling, mirroring and shearing are all that six numbers can say, and all of them are exact: the points are transformed and coverage is worked out afterwards, so nothing is resampled.", "transforms")
     w = 400
     z = w / SIDE
 
@@ -313,7 +344,7 @@ transforms(b: *Book) {
 // -------------------------------------------------------------------- zoom
 
 zoom(b: *Book) {
-    section(b, "zoom", "Zooming in, to 1024 times", "The eye, four times closer at each step. The box on each picture is what the next one shows. Two things to see. The edges stay sharp, because the shapes are drawn again at each scale and never enlarged. And from about 16 times the curves show as straight pieces: the tiger was baked for 800 pixels, and a bake flattens curves for the size it is given. To go closer, bake larger.")
+    section(b, "zoom", "Zooming in, to 1024 times", "The eye, four times closer at each step. The box on each picture is what the next one shows. Two things to see. The edges stay sharp, because the shapes are drawn again at each scale and never enlarged. And from about 16 times the curves show as straight pieces: the tiger was baked for 800 pixels, and a bake flattens curves for the size it is given. To go closer, bake larger.", "zoom")
     w = 400
     for (k = 0; k < 6; k++) {
         times = 1 << (k * 2)
@@ -348,7 +379,7 @@ ring_path(s: ptr, cx: float, cy: float, r: float, n: int, step: int) -> int {
 }
 
 clips(b: *Book) {
-    section(b, "clips", "Clips, layers and colours", "A clip is a path like any other, in a transform like any other. A layer is drawn apart and blended in as one thing. A colour is a record that can be changed, and the scene says which rectangles that touches.")
+    section(b, "clips", "Clips, layers and colours", "A clip is a path like any other, in a transform like any other. A layer is drawn apart and blended in as one thing. A colour is a record that can be changed, and the scene says which rectangles that touches.", "clips")
     w = 400
     z = w / SIDE
 
@@ -441,7 +472,7 @@ pop(k: int, class: int) -> int {
 }
 
 popart(b: *Book) {
-    section(b, "pop", "Restyled by rule: nine tigers", "The nearest thing ae2d has to a stylesheet. A colour is a record of its own that shapes point at, so restyling is rewriting colour records: no shape is touched and nothing is baked again. The package gives the means (every paint can be read and set, and scene_id and scene_find name groups of items). The rule itself, which colours count as coat and which as stripe, is twenty lines of this test. There is no selector language in ae2d; aether-ui's SVG loader applies real CSS before a picture ever becomes records.")
+    section(b, "pop", "Restyled by rule: nine tigers", "The nearest thing ae2d has to a stylesheet. A colour is a record of its own that shapes point at, so restyling is rewriting colour records: no shape is touched and nothing is baked again. The package gives the means (every paint can be read and set, and scene_id and scene_find name groups of items). The rule itself, which colours count as coat and which as stripe, is twenty lines of this test. There is no selector language in ae2d; aether-ui's SVG loader applies real CSS before a picture ever becomes records.", "popart")
     w = 801
     cell = 267
     z = cell / SIDE
@@ -506,19 +537,19 @@ film(b: *Book, px: ptr, w: int, h: int, n: int, title: string, note: string, ms:
     b.bytes = b.bytes + string.length(file) * 2
     b.shots = b.shots + 1
     data = encoding.base64_encode_padded(string.bytes(file))
-    _a = strbuilder.append(b.sb, "<figure><div class=\"film\" style=\"width:${w}px;height:${h}px;--end:-${w * n}px;animation-timing-function:steps(${n});background-image:url(data:image/png;base64,")
+    _a = strbuilder.append(b.sb, "<figure><a href=\"${made_at(b, title)}\" target=\"_blank\" rel=\"noopener\" title=\"The code that made this picture\"><div class=\"film\" style=\"width:${w}px;height:${h}px;--end:-${w * n}px;animation-timing-function:steps(${n});background-image:url(data:image/png;base64,")
     _b = strbuilder.append(b.sb, data)
-    _c = strbuilder.append(b.sb, ")\"></div><figcaption><h3>${title} <span class=\"ms\">${ms} ms a frame</span></h3><p>${note}</p><ul>")
+    _c = strbuilder.append(b.sb, ")\"></div></a><figcaption><h3>${title} <span class=\"ms\">${ms} ms a frame</span></h3><p>${note}</p><ul>")
     _d = strbuilder.append(b.sb, strbuilder.finish(b.notes))
-    _e = strbuilder.append(b.sb, "</ul></figcaption></figure>\n<figure><img style=\"width:1200px\" width=\"${w * n}\" height=\"${h}\" alt=\"${title}, frame by frame\" src=\"data:image/png;base64,")
+    _e = strbuilder.append(b.sb, "</ul></figcaption></figure>\n<figure><a href=\"${made_at(b, title)}\" target=\"_blank\" rel=\"noopener\"><img style=\"width:1200px\" width=\"${w * n}\" height=\"${h}\" alt=\"${title}, frame by frame\" src=\"data:image/png;base64,")
     _f = strbuilder.append(b.sb, data)
-    _g = strbuilder.append(b.sb, "\"><figcaption style=\"max-width:1200px\"><h3>The same ${n} frames, side by side</h3><p>Left to right, as they were drawn.</p></figcaption></figure>\n")
+    _g = strbuilder.append(b.sb, "\"></a><figcaption style=\"max-width:1200px\"><h3>The same ${n} frames, side by side</h3><p>Left to right, as they were drawn.</p></figcaption></figure>\n")
     _t = strbuilder.append(b.times, "<tr><td>${title} (a frame)</td><td>${w} &times; ${h}</td><td class=\"n\">${ms}</td></tr>\n")
     b.notes = strbuilder.new(1024)
 }
 
 live(b: *Book) {
-    section(b, "live", "Live: one running scene, restyled frame after frame", "tiger.ae is compiled in and called once. After that the scene is data in a running program, and this is that program changing it: twenty-four frames, each one a few records rewritten and the picture redrawn from the scene's own damage. Nothing is compiled, baked or built again between frames, and the tiger's shapes are never touched. The page plays the frames; they are pictures, drawn once each while the page was made.")
+    section(b, "live", "Live: one running scene, restyled frame after frame", "tiger.ae is compiled in and called once. After that the scene is data in a running program, and this is that program changing it: twenty-four frames, each one a few records rewritten and the picture redrawn from the scene's own damage. Nothing is compiled, baked or built again between frames, and the tiger's shapes are never touched. The page plays the frames; they are pictures, drawn once each while the page was made.", "live")
     w = 300
     n = 24
     z = w / SIDE
@@ -613,7 +644,7 @@ live(b: *Book) {
 // ---------------------------------------------------------- asking a scene
 
 asking(b: *Book) {
-    section(b, "asking", "A scene can be asked", "Records are not only drawn. A scene says which item is under a point, and which parts of the picture a change touched.")
+    section(b, "asking", "A scene can be asked", "Records are not only drawn. A scene says which item is under a point, and which parts of the picture a change touched.", "asking")
     w = 400
     z = w / SIDE
     s = tiger_in(w, w, z, 0.0, 0.0, z, 0.0, 0.0)
@@ -679,7 +710,7 @@ asking(b: *Book) {
 // ----------------------------------------------------------- two consumers
 
 consumers(b: *Book) {
-    section(b, "consumers", "Two ways to draw the same records", "The CPU rasteriser draws a scene itself. The GPU consumer turns the same scene into instances and coverage tiles for a device with nine operations; here the device is the one in memory, so this runs anywhere. They are held to each other.")
+    section(b, "consumers", "Two ways to draw the same records", "The CPU rasteriser draws a scene itself. The GPU consumer turns the same scene into instances and coverage tiles for a device with nine operations; here the device is the one in memory, so this runs anywhere. They are held to each other.", "consumers")
     w = 400
     z = w / SIDE
     s = tiger_in(w, w, z, 0.0, 0.0, z, 0.0, 0.0)
@@ -728,7 +759,7 @@ seen(sp: ptr, src: ptr, dst: ptr, ground: int, piece: float, light: float) -> in
 }
 
 three(b: *Book) {
-    section(b, "three", "In three dimensions (test code, not the package)", "ae2d is two-dimensional and stays so: nothing in this section is in the package. It is tests/gallery/space.ae, a few hundred lines that take each point of the records through a camera and hand ae2d the flat result. It is here to show what an engine could do with these records. The shapes are drawn after they are projected, so an edge is as sharp edge-on or close up as it is face-on. Ae3D's scene2d shows a page as a texture today, which is right for most things; this is what the same records allow as well.")
+    section(b, "three", "In three dimensions (test code, not the package)", "ae2d is two-dimensional and stays so: nothing in this section is in the package. It is tests/gallery/space.ae, a few hundred lines that take each point of the records through a camera and hand ae2d the flat result. It is here to show what an engine could do with these records. The shapes are drawn after they are projected, so an edge is as sharp edge-on or close up as it is face-on. Ae3D's scene2d shows a page as a texture today, which is right for most things; this is what the same records allow as well.", "three")
     out = 400
     src = tiger_in(800, 800, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 
@@ -936,6 +967,11 @@ main() {
     b.checks = 0
     b.failed = 0
     b.bytes = 0
+    b.part = "main"
+    own = os_getenv("AE2D_SOURCE")
+    if own == null { own = "tests/gallery/gallery.ae" }
+    code, _ce = fs.read(own)
+    b.code = code
     long began = now()
 
     share = as_baked(b)
@@ -961,8 +997,8 @@ main() {
     if b.failed > 0 { verdict = "<span class=\"pill fail\">${b.failed} of ${b.checks} checks FAILED</span>" }
 
     page = strbuilder.new(b.bytes * 2 + (1 << 20))
-    _h = strbuilder.append(page, "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>ae2d: the tiger gallery</title>\n<style>\n:root{--bg:#fbfaf7;--fg:#1d2126;--dim:#5d6670;--line:#dcd8cf;--card:#ffffff;--good:#1c7c4a;--bad:#b3261e;--accent:#b8520a}\n@media (prefers-color-scheme:dark){:root{--bg:#16191d;--fg:#e8e6e1;--dim:#9aa3ad;--line:#2e343b;--card:#1e2227;--good:#5fd08f;--bad:#ff8a80;--accent:#f0a35e}}\n*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}\nheader,section,footer{max-width:1320px;margin:0 auto;padding:24px 28px}\nh1{font-size:30px;margin:0 0 6px}h2{font-size:22px;margin:18px 0 4px;padding-top:18px;border-top:1px solid var(--line)}h3{font-size:15px;margin:0 0 4px}\n.lead{color:var(--dim);max-width:78ch;margin:0 0 16px}\n.meta{color:var(--dim);font-size:13px}\na{color:var(--accent)}nav a{margin-right:14px;text-decoration:none;white-space:nowrap}nav{margin-top:12px}\n.pill{display:inline-block;padding:3px 12px;border-radius:999px;font-weight:600;font-size:14px}.good{background:var(--good);color:#fff}.fail{background:var(--bad);color:#fff}\n.grid{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}\nfigure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;max-width:100%}\nfigure img{display:block;max-width:100%;height:auto}img.crisp{image-rendering:pixelated}\n.film{background-repeat:no-repeat;animation:film 2.4s infinite}.film+figcaption .ms{float:none;display:block}@keyframes film{from{background-position:0 0}to{background-position:var(--end) 0}}\nfigcaption{padding:10px 12px 12px;max-width:400px}figure img[width=\"800\"]+figcaption,figure img[width=\"801\"]+figcaption{max-width:800px}\nfigcaption p{margin:0 0 6px;color:var(--dim);font-size:13px}\nfigcaption ul{margin:0;padding:0;list-style:none;font-size:13px}\nli.ok::before{content:\"\\2713  \";color:var(--good);font-weight:700}li.bad{color:var(--bad);font-weight:700}\n.ms{float:right;font-weight:400;color:var(--dim);font-variant-numeric:tabular-nums}\ntable{border-collapse:collapse;font-size:13px}td,th{padding:3px 14px 3px 0;text-align:left;border-bottom:1px solid var(--line)}td.n{text-align:right;font-variant-numeric:tabular-nums}\n</style></head><body>\n")
-    _t = strbuilder.append(page, "<header><h1>ae2d: the tiger gallery</h1><p class=\"lead\">Test results to look at. Every picture below was drawn by ae2d when this page was made, from one set of baked records, and each lists what was checked about it. ${verdict}</p><p class=\"meta\">${b.shots} pictures, ${b.checks} checks, ${took} ms in all &middot; ae2d ${rev} &middot; ${where} &middot; ${stamp}</p><nav><a href=\"#baked\">As baked</a><a href=\"#sizes\">Sizes</a><a href=\"#transforms\">Transforms</a><a href=\"#zoom\">Zoom</a><a href=\"#clips\">Clips, layers, colours</a><a href=\"#pop\">Restyled by rule</a><a href=\"#live\">Live</a><a href=\"#asking\">Asking a scene</a><a href=\"#consumers\">CPU and GPU</a><a href=\"#three\">Three dimensions (test code)</a><a href=\"#times\">Timings</a></nav></header>\n")
+    _h = strbuilder.append(page, "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>ae2d: the tiger gallery</title>\n<style>\n:root{--bg:#fbfaf7;--fg:#1d2126;--dim:#5d6670;--line:#dcd8cf;--card:#ffffff;--good:#1c7c4a;--bad:#b3261e;--accent:#b8520a}\n@media (prefers-color-scheme:dark){:root{--bg:#16191d;--fg:#e8e6e1;--dim:#9aa3ad;--line:#2e343b;--card:#1e2227;--good:#5fd08f;--bad:#ff8a80;--accent:#f0a35e}}\n*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}\nheader,section,footer{max-width:1320px;margin:0 auto;padding:24px 28px}\nh1{font-size:30px;margin:0 0 6px}h2{font-size:22px;margin:18px 0 4px;padding-top:18px;border-top:1px solid var(--line)}h3{font-size:15px;margin:0 0 4px}\n.lead{color:var(--dim);max-width:78ch;margin:0 0 16px}\n.meta{color:var(--dim);font-size:13px}\na{color:var(--accent)}nav a{margin-right:14px;text-decoration:none;white-space:nowrap}nav{margin-top:12px}\n.pill{display:inline-block;padding:3px 12px;border-radius:999px;font-weight:600;font-size:14px}.good{background:var(--good);color:#fff}.fail{background:var(--bad);color:#fff}\n.grid{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}\nfigure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;max-width:100%}\nfigure img{display:block;max-width:100%;height:auto}img.crisp{image-rendering:pixelated}\n.film{background-repeat:no-repeat;animation:film 2.4s infinite}a:has(.film)+figcaption .ms{float:none;display:block}@keyframes film{from{background-position:0 0}to{background-position:var(--end) 0}}\nfigcaption{padding:10px 12px 12px;max-width:400px}figure a:has(img[width=\"800\"])+figcaption,figure a:has(img[width=\"801\"])+figcaption{max-width:800px}\nfigcaption p{margin:0 0 6px;color:var(--dim);font-size:13px}\nfigcaption ul{margin:0;padding:0;list-style:none;font-size:13px}\nli.ok::before{content:\"\\2713  \";color:var(--good);font-weight:700}li.bad{color:var(--bad);font-weight:700}\n.ms{float:right;font-weight:400;color:var(--dim);font-variant-numeric:tabular-nums}\ntable{border-collapse:collapse;font-size:13px}td,th{padding:3px 14px 3px 0;text-align:left;border-bottom:1px solid var(--line)}td.n{text-align:right;font-variant-numeric:tabular-nums}\n</style></head><body>\n")
+    _t = strbuilder.append(page, "<header><h1>ae2d: the tiger gallery</h1><p class=\"lead\">Test results to look at. Every picture below was drawn by ae2d when this page was made, from one set of baked records, and each lists what was checked about it. A picture is a link to the code that made it. ${verdict}</p><p class=\"meta\">${b.shots} pictures, ${b.checks} checks, ${took} ms in all &middot; ae2d ${rev} &middot; ${where} &middot; ${stamp}</p><nav><a href=\"#baked\">As baked</a><a href=\"#sizes\">Sizes</a><a href=\"#transforms\">Transforms</a><a href=\"#zoom\">Zoom</a><a href=\"#clips\">Clips, layers, colours</a><a href=\"#pop\">Restyled by rule</a><a href=\"#live\">Live</a><a href=\"#asking\">Asking a scene</a><a href=\"#consumers\">CPU and GPU</a><a href=\"#three\">Three dimensions (test code)</a><a href=\"#times\">Timings</a></nav></header>\n")
     _b = strbuilder.append(page, strbuilder.finish(b.sb))
     _m = strbuilder.append(page, "<section id=\"times\"><h2>Timings</h2><p class=\"lead\">Each picture drawn once, on one core, timed to the millisecond. A single run on a machine doing other things: a guide to the order of things, not a benchmark.</p><table><tr><th>Picture</th><th>Size</th><th>ms</th></tr>\n")
     _n = strbuilder.append(page, strbuilder.finish(b.times))
