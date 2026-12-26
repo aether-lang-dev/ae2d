@@ -1,0 +1,91 @@
+// tests/gallery/dial.ae — the picture on the site's front page, and the code
+// printed beside it there.
+//
+//   AE2D_SITE=directory dial        writes directory/dial.png
+//
+// The lines between the two marks are what web/index.html shows. This checks
+// that they are (exit 1 if the page says something else), so the picture is
+// always what the printed code draws.
+
+import std.string
+import std.fs
+import std.os (os_getenv)
+import ae2d.scene
+import ae2d.draw
+import tests.gallery.png
+
+extern exit(code: int)
+
+dial(s: ptr) -> int {
+    // [page
+    ink = scene.scene_paint_solid(s, 29.0, 33.0, 38.0, 1.0)
+    red = scene.scene_paint_solid(s, 214.0, 58.0, 44.0, 1.0)
+    face = scene.scene_xf(s, 0, 1.0, 0.0, 0.0, 1.0, 160.0, 160.0)
+
+    // sixty ticks, every fifth one long
+    for (i = 0; i < 60; i++) {
+        scene.scene_use_xf(s, turned(s, face, i * 6.0))
+        reach = 8.0
+        if i % 5 == 0 { reach = 22.0 }
+        _tick = scene.scene_rect(s, -2.0, -150.0, 2.0, reach - 150.0, 2.0, 2.0, ink)
+    }
+    hand = turned(s, face, 48.0)
+    scene.scene_use_xf(s, hand)
+    _hand = scene.scene_rect(s, -4.0, -118.0, 4.0, 26.0, 4.0, 4.0, red)
+    _hub = scene.scene_disc(s, 0.0, 0.0, 11.0, red)
+    // page]
+    return hand
+}
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+
+// A transform inside `parent`, turned by `degrees`.
+turned(s: ptr, parent: int, degrees: float) -> int {
+    a = degrees * 0.0174532925199433
+    return scene.scene_xf(s, parent, cos(a), sin(a), 0.0 - sin(a), cos(a), 0.0, 0.0)
+}
+
+between(t: string, from: string, to: string) -> string {
+    a = string.index_of(t, from)
+    if a < 0 { return "" }
+    a = a + string.length(from)
+    b = string.index_of_from(t, to, a)
+    if b < 0 { return "" }
+    return string.substring(t, a, b)
+}
+
+// The text without its spaces, line ends and HTML: what is said, not how it
+// is laid out.
+said(t: string) -> string {
+    out = ""
+    tag = false
+    for (i = 0; i < string.length(t); i++) {
+        c = string.char_at(t, i)
+        if c == 60 && i + 1 < string.length(t) && (string.char_at(t, i + 1) == 47 || string.char_at(t, i + 1) == 105) { tag = true }
+        if !tag && c != 32 && c != 10 { out = "${out}${string.substring(t, i, i + 1)}" }
+        if c == 62 { tag = false }
+    }
+    return out
+}
+
+main() {
+    site = os_getenv("AE2D_SITE")
+    if site == null { site = "build/gallery" }
+    s = scene.scene_new(320, 320, 1.0)
+    hand = dial(s)
+    scene.scene_settle(s)
+    d = draw.draw_new(320, 320)
+    draw.draw_scene(d, s)
+    err = fs.write_binary("${site}/dial.png", string.bytes(png.png_of(draw.draw_pixels(d), 320, 320, 0xffffff)))
+    if err != "" { println("dial: could not write: ${err}"); exit(1) }
+
+    mine, _e1 = fs.read("tests/gallery/dial.ae")
+    page, _e2 = fs.read("web/index.html")
+    shown = string.replace_all(said(between(page, "<pre id=\"dial\">", "</pre>")), "&lt;", "<")
+    code = said(between(mine, "// [page\n", "    // page]"))
+    same = string.length(code) > 200 && string.equals(shown, code) == 1
+    if !same { println("dial: FAIL the front page prints other code than this picture's"); exit(1) }
+    if draw.draw_skipped(d) != 0 || scene.scene_count(s) != 62 || hand <= 0 { println("dial: FAIL not drawn as asked"); exit(1) }
+    println("gallery: the front page's dial, 62 shapes, drawn by the code printed beside it")
+}

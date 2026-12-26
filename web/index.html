@@ -12,17 +12,39 @@ figure{margin:0}img{display:block;max-width:100%;height:auto;border-radius:10px}
 pre{margin:0;padding:18px;overflow-x:auto;font:14px/1.6 ui-monospace,Menlo,Consolas,monospace;background:var(--card);border:1px solid var(--line);border-radius:10px}pre i{color:var(--dim);font-style:normal}
 dl{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:22px 32px}dt{font-weight:650}dd{margin:4px 0 0;color:var(--dim);font-size:16px}
 ul{padding-left:20px;max-width:70ch}li{margin:7px 0}
+#dial{font-size:13px;padding:14px}.pair{display:grid;grid-template-columns:320px minmax(0,1fr);gap:24px;align-items:center}@media (max-width:860px){.pair{grid-template-columns:minmax(0,1fr)}}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:24px}.cards a{display:block;color:inherit;text-decoration:none;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .cards a:hover{border-color:var(--accent)}.cards img{border-radius:0;width:100%;height:200px;object-fit:cover}.cards div{padding:14px 16px}.cards b{color:var(--accent)}.cards p{margin:4px 0 0;font-size:15px;color:var(--dim)}
 footer{margin-top:52px;padding-top:18px;border-top:1px solid var(--line);color:var(--dim);font-size:14px}
 </style></head><body><main>
 <h1>ae2d</h1>
-<p class="lead">2D pictures for Aether, held as data. Put one in a window, over a frame, or on a table in a 3D world.</p>
+<p class="lead">2D pictures written in Aether. Compiled in, alive while the program runs, and at home in a window, over a frame, or on a table in a 3D world.</p>
 
 <figure><img src="ae3d-table.jpg" width="1280" height="720" alt="An Ae3D scene: a compass drawn on a table top in perspective, three crates behind it, a status panel over the frame">
 <figcaption>A frame from Ae3D on Vulkan. The compass on the table is an ae2d picture that began as an SVG. The white ring is where a ray from the camera meets it. The status panel is a second ae2d picture, laid over the frame; its title is Ae3D's own HUD text.</figcaption></figure>
 
-<h2>What it looks like to use in Ae3D</h2>
+<h2>The picture is the program</h2>
+<p>There is no drawing file and no second language. A loop draws sixty ticks, a condition makes every fifth one longer, and a mistake in a name does not compile. This picture was drawn by this code when this site was made; the build fails if the two ever differ.</p>
+<div class="pair"><img src="dial.png" width="320" height="320" alt="A dial with sixty ticks and a red hand">
+<pre id="dial">ink = scene.scene_paint_solid(s, 29.0, 33.0, 38.0, 1.0)
+red = scene.scene_paint_solid(s, 214.0, 58.0, 44.0, 1.0)
+face = scene.scene_xf(s, 0, 1.0, 0.0, 0.0, 1.0, 160.0, 160.0)
+
+<i>// sixty ticks, every fifth one long</i>
+for (i = 0; i &lt; 60; i++) {
+    scene.scene_use_xf(s, turned(s, face, i * 6.0))
+    reach = 8.0
+    if i % 5 == 0 { reach = 22.0 }
+    _tick = scene.scene_rect(s, -2.0, -150.0, 2.0, reach - 150.0, 2.0, 2.0, ink)
+}
+hand = turned(s, face, 48.0)
+scene.scene_use_xf(s, hand)
+_hand = scene.scene_rect(s, -4.0, -118.0, 4.0, 26.0, 4.0, 4.0, red)
+_hub = scene.scene_disc(s, 0.0, 0.0, 11.0, red)</pre></div>
+<p><code>turned</code> is a two-line function that makes a transform; the <a href="https://github.com/aether-lang-dev/ae2d/blob/main/tests/gallery/dial.ae" target="_blank" rel="noopener">whole program</a> is on GitHub.</p>
+<p>And it stays alive. Turning the hand afterwards is one call on <code>hand</code>; the sixty ticks are not touched, and only the part of the picture that changed is drawn again.</p>
+
+<h2>In a 3D world, with Ae3D</h2>
 <pre>import ae3d.scene2d
 import ae2d.scene
 import examples.lib.compass          <i>// the SVG, baked to Aether source: no SVG loader here</i>
@@ -41,12 +63,12 @@ if hit { scene.scene_xf_move(s, marker, x, y) }
 _drew = scene2d.refresh(page)        <i>// a frame in which nothing changed draws and sends nothing</i></pre>
 <p><code>ae3d.scene2d</code> is on a branch of Ae3D, proposed and not merged.</p>
 
-<h2>What an engine gets</h2>
+<h2>What you get</h2>
 <dl>
-<div><dt>A picture you can change</dt><dd>Shapes, colours, transforms and clips are records in a running program. Set one transform and everything inside it moves. Rewrite a colour and every shape using it changes. Nothing is rebuilt.</dd></div>
-<div><dt>Only what changed is drawn</dt><dd>A scene knows which rectangles a change touched. The gallery holds redraws made that way to the same picture drawn whole, byte for byte.</dd></div>
+<div><dt>Change anything, rebuild nothing</dt><dd>Set one transform and everything inside it moves. Rewrite a colour and every shape using it changes. The gallery recolours nine tigers, 2,754 shapes, by rewriting 378 colours and touching no shape.</dd></div>
+<div><dt>Only what changed is drawn, and exactly</dt><dd>A scene knows which rectangles a change touched. In the gallery, every frame of two animations drawn that way is the same bytes as that frame drawn whole.</dd></div>
 <div><dt>It can be asked</dt><dd><code>scene_at(s, x, y)</code> says which shape is at a point. With a ray, that is what the player is looking at on an in-world screen.</dd></div>
-<div><dt>Nothing comes with it</dt><dd>It imports Aether's standard library and nothing else: no toolkit, no engine, no font or image library. Its OpenGL device is a separate module that calls only OpenGL. MIT.</dd></div>
+<div><dt>One package, no baggage</dt><dd>A UI toolkit and a 3D engine can share it and neither depends on the other. It imports Aether's standard library and nothing else: no toolkit, no engine, no font or image library. Its OpenGL device is a separate module that calls only OpenGL. MIT.</dd></div>
 <div><dt>The same on every machine</dt><dd>Drawn on the CPU in Aether, so it does not depend on a GPU or its driver. Its tests run on macOS, Linux and Windows.</dd></div>
 <div><dt>Quick enough to be ordinary</dt><dd>The 305-shape tiger, whole, at 800 &times; 800: about 6 ms on one core of an Apple M6. Most changes redraw less.</dd></div>
 </dl>

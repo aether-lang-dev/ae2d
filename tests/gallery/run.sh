@@ -26,9 +26,13 @@ export AE2D_REV AE2D_WHERE AE2D_WHEN
 # Both at once; what each says is kept whole.
 one nested AE2D_NESTED "$OUT/svg2009.html" > build/gallery/nested.out 2>&1 &
 second=$!
+one dial AE2D_SITE "$OUT" > build/gallery/dial.out 2>&1 &
+third=$!
 one gallery AE2D_GALLERY "$OUT/tiger.html"
 first_rc=$?
 wait "$second"
 second_rc=$?
-cat build/gallery/nested.out
-[ "$first_rc" -eq 0 ] && [ "$second_rc" -eq 0 ]
+wait "$third"
+third_rc=$?
+cat build/gallery/nested.out build/gallery/dial.out
+[ "$first_rc" -eq 0 ] && [ "$second_rc" -eq 0 ] && [ "$third_rc" -eq 0 ]

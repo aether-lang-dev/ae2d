@@ -19,7 +19,18 @@ footer{margin-top:52px;padding-top:18px;border-top:1px solid var(--line);color:v
 </style></head><body><main>
 <nav><a href="index.html">ae2d</a><a href="tiger.html">The tiger</a><a href="svg2009.html">A nested picture</a></nav>
 <h1>How it compares</h1>
-<p class="lead">Other languages with a 3D side have ways to hold a 2D vector picture. What they keep, how you reach into it, and what ae2d does differently.</p>
+<p class="lead">Many languages with a 3D side can show a 2D vector picture. In ae2d the picture is part of your program, and that changes what you can do with it.</p>
+
+<h2>What is strong about it</h2>
+<ul>
+<li><b>One language.</b> A picture is Aether: loops, conditions, functions, variables. HTML needs JavaScript beside it and XAML needs C#; here there is nothing to cross between.</li>
+<li><b>Checked before it runs.</b> You hold what you made in a variable, so a wrong name is a compile error, not a query that finds nothing.</li>
+<li><b>Compiled in.</b> No file to ship, find or parse.</li>
+<li><b>Alive.</b> Move, recolour or hide any part while the program runs. The scene works out which rectangles changed, and drawing only those gives the same bytes as drawing it all.</li>
+<li><b>It answers.</b> Ask what is under a point, in a window or, through a ray, on a surface in a 3D world.</li>
+<li><b>It belongs to nobody.</b> One small package that a UI toolkit and a 3D engine can both use, with neither depending on the other, and nothing under it but Aether's standard library.</li>
+</ul>
+<p>Each of these can be found somewhere among the neighbours below. We know of none that has all six.</p>
 
 <h2>Is it a DOM? Is it SAX?</h2>
 <p>Two old ways to deal with a document. A DOM keeps the whole tree, and you ask it for parts by name. SAX keeps nothing: you hear about each part as it goes by. ae2d is neither, and nor is AeVG, the drawing language in aether-ui that can use it.</p>
@@ -49,15 +60,6 @@ footer{margin-top:52px;padding-top:18px;border-top:1px solid var(--line);color:v
 <tr><td><a href="https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_images.html" target="_blank" rel="noopener">Godot</a><br>GDScript, C#</td><td>An SVG becomes an image, by default when it is imported; as a <code>DPITexture</code> it can be redrawn as the program runs, to suit the screen.</td><td>The simplest answer, and often enough: a picture to show, not one whose parts you move.</td></tr>
 <tr><td><a href="https://developer.android.com/reference/kotlin/androidx/compose/ui/graphics/vector/ImageVector" target="_blank" rel="noopener">Jetpack Compose</a><br>Kotlin</td><td><code>ImageVector</code> is a vector picture built in code, and tools such as <a href="https://github.com/ComposeGears/Valkyrie" target="_blank" rel="noopener">Valkyrie</a> write that code from an SVG.</td><td>Not 3D, but the closest to ae2d's baked pictures: an SVG as source in the language of the program.</td></tr>
 </table></div>
-
-<h2>What ae2d puts together</h2>
-<p>None of these parts is new. We have not found them all in one place elsewhere, which is not the same as saying nobody has done it.</p>
-<ul>
-<li>The picture is source in the engine's own language, so there is no file to ship and no SVG reader.</li>
-<li>It can still be changed as the program runs, and the scene knows which rectangles a change touched.</li>
-<li>It can be asked what is under a point.</li>
-<li>A UI toolkit and a 3D engine can use the same package, and neither depends on the other.</li>
-</ul>
 
 <h2>Where the others are ahead</h2>
 <ul>
