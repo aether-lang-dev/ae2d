@@ -20,3 +20,7 @@
   whose licence forbids it.
 - **Checks:** `./ci.sh` before a push; run it on Linux and Windows too when
   `gl.ae` or anything about bytes changes (lab lanes, `aelane`).
+- **`tests/gpl/` is GPL test data** (the Ghostscript tiger, baked), kept
+  apart from the MIT package on Paul's word (2026-12-26: "We can put select
+  GPL pieces in the test base"). Never import it from `ae2d/`, never copy it
+  into aether-ui or ae3d outside their own test trees, and keep its NOTICE.

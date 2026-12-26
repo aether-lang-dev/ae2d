@@ -44,6 +44,24 @@ with no window and held to the device in memory and to the CPU's pictures.
 aether-ui's own suite holds the CPU consumer to its rasteriser byte for byte
 on its reference scenes.
 
+## A picture from somewhere else
+
+ae2d has no SVG reader and wants none. A picture made with a toolkit's loader
+is baked into Aether source that imports only `ae2d.scene`
+(`ae2d.scenecode`), and that source is built into the program:
+
+    svg_bake badge.svg badge badge.ae 512        # aether-ui's apps/svg_bake
+
+```aether
+import badge
+under = scene.scene_xf(s, 0, 0.5, 0.0, 0.0, 0.5, 100.0, 40.0)
+badge.badge(s, under)                 // half the size, at (100, 40)
+```
+
+`tests/gpl/tiger.ae` is the Ghostscript tiger made that way, 305 records,
+drawn by `tests/test_tiger.ae`. It is GPL test data, apart from the package:
+see `tests/gpl/NOTICE.md`.
+
 ## What is not settled
 
 The record format is a proposal that has been built and measured, not a

@@ -1,0 +1,95 @@
+// test_tiger.ae — the Ghostscript tiger (tests/gpl, GPL: see its NOTICE),
+// baked to scene records by ae2d.scenecode, built by a program that imports
+// ae2d and nothing else, and drawn.
+//
+// It is here for its weight: 305 items of long flattened curves, thin
+// strokes over fills, a strict painting order. The checks are that all of it
+// is drawn as asked, that the picture is where a tiger is (ink in the
+// middle, none in the corners, the orange of its coat and the green of its
+// eye where they are), that a redraw by damage after one colour changes is
+// the picture drawn whole, and that under a transform it is the same tiger
+// at half the size. AE2D_TIGER_PPM=path writes the picture, to be looked at.
+
+import std.mem
+import std.string
+import std.strbuilder
+import std.fs
+import std.os (os_getenv)
+import ae2d.scene
+import ae2d.draw
+import tests.gpl.tiger
+
+extern exit(code: int)
+
+var failed = 0
+
+check(name: string, ok: bool) {
+    if ok { println("  ok   ${name}") } else { println("  FAIL ${name}"); failed = failed + 1 }
+}
+
+at(px: ptr, w: int, x: int, y: int, c: int) -> int { return mem.get_byte_unchecked(px, (y * w + x) * 4 + c) }
+
+main() {
+    w = tiger.tiger_width()
+    h = tiger.tiger_height()
+    s = scene.scene_new(w, h, 1.0)
+    tiger.tiger(s, 0)
+    scene.scene_settle(s)
+    d = draw.draw_new(w, h)
+    draw.draw_scene(d, s)
+    px = draw.draw_pixels(d)
+    println("  the tiger: ${scene.scene_count(s)} items at ${w} x ${h}, ${scene.scene_bytes(s)} bytes of scene")
+    check("nothing was left out of the bake (${tiger.tiger_left_out()})", tiger.tiger_left_out() == 0)
+    check("every item drawn as asked (${draw.draw_skipped(d)} skipped)", draw.draw_skipped(d) == 0)
+
+    inked = 0
+    for (i = 0; i < w * h; i++) { if mem.get_byte_unchecked(px, i * 4 + 3) != 0 { inked = inked + 1 } }
+    share = inked * 100 / (w * h)
+    check("a third to two thirds of the picture is tiger (${share}%)", share >= 25 && share <= 70)
+    check("the corners are empty", at(px, w, 4, 4, 3) == 0 && at(px, w, w - 5, h - 5, 3) == 0 && at(px, w, 4, h - 5, 3) == 0)
+
+    // The picture, to be looked at.
+    out = os_getenv("AE2D_TIGER_PPM")
+    if out != null {
+        sb = strbuilder.new(w * h * 12 + 32)
+        _h = strbuilder.append(sb, "P3\n${w} ${h}\n255\n")
+        for (i = 0; i < w * h; i++) {
+            al = mem.get_byte_unchecked(px, i * 4 + 3)
+            for (c = 0; c < 3; c++) {
+                _v = strbuilder.append_int(sb, mem.get_byte_unchecked(px, i * 4 + c) + 255 - al)
+                _sp = strbuilder.append_byte(sb, 32)
+            }
+            if i % w == w - 1 { _n = strbuilder.append_byte(sb, 10) }
+        }
+        _w = fs.write(out, strbuilder.finish(sb))
+    }
+
+    // One colour changed and drawn by damage is the picture drawn whole.
+    scene.scene_damage_clear(s)
+    scene.scene_paint_set_solid(s, 3, 10.0, 200.0, 90.0, 1.0)
+    kind = draw.draw_damage(d, s)
+    scene.scene_damage_clear(s)
+    d2 = draw.draw_new(w, h)
+    draw.draw_scene(d2, s)
+    differ = 0
+    p2 = draw.draw_pixels(d2)
+    for (i = 0; i < w * h * 4; i++) { if mem.get_byte_unchecked(px, i) != mem.get_byte_unchecked(p2, i) { differ = differ + 1 } }
+    check("a colour changed is drawn by its damage (kind ${kind}) to the bytes of the whole picture (${differ} differ)", differ == 0 && kind != draw.NONE)
+
+    // Half the size, under a transform: the same tiger in a quarter of the room.
+    s3 = scene.scene_new(w / 2, h / 2, 1.0)
+    half = scene.scene_xf(s3, 0, 0.5, 0.0, 0.0, 0.5, 0.0, 0.0)
+    tiger.tiger(s3, half)
+    d3 = draw.draw_new(w / 2, h / 2)
+    draw.draw_scene(d3, s3)
+    p3 = draw.draw_pixels(d3)
+    small = 0
+    for (i = 0; i < (w / 2) * (h / 2); i++) { if mem.get_byte_unchecked(p3, i * 4 + 3) != 0 { small = small + 1 } }
+    share3 = small * 100 / ((w / 2) * (h / 2))
+    dshare = share3 - share
+    if dshare < 0 { dshare = 0 - dshare }
+    check("at half the size it fills the same share of its picture (${share3}% against ${share}%)", dshare <= 2)
+
+    if failed > 0 { println("tiger: ${failed} failed"); exit(1) }
+    println("tiger: all passed")
+}

@@ -29,3 +29,11 @@ font-rs), from https://github.com/Youssef-Afella/font-zy at 30d94e2.
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+## Test data under the GPL (tests/gpl)
+
+`tests/gpl/tiger.ae` is the Ghostscript tiger baked to scene records, under
+the GNU General Public License as its source is
+(https://commons.wikimedia.org/wiki/File:Ghostscript_Tiger.svg). It is test
+data: nothing under `ae2d/` imports it and the package does not export it.
+`tests/gpl/NOTICE.md` has the details and how to leave it out.
