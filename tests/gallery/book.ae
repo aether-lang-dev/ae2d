@@ -5,7 +5,7 @@
 // the page with those notes, and book_done() writes the file, every picture
 // inside it. Test code, for tests/gallery alone.
 
-exports ( Book, book_new, book_done, now, check, section, shot, film, movie, paint, apart, inked, frame )
+exports ( Book, book_new, book_done, now, check, section, shot, film, movie, card, paint, apart, inked, frame )
 
 import std.mem
 import std.string
@@ -170,6 +170,15 @@ film(b: *Book, px: ptr, w: int, h: int, n: int, title: string, note: string, ms:
     b.notes = strbuilder.new(1024)
 }
 
+
+// The picture as a file of its own beside the page `out`, for the front page.
+card(out: string, name: string, px: ptr, w: int, h: int) {
+    at = string.length(out)
+    while at > 0 && string.char_at(out, at - 1) != 47 { at = at - 1 }
+    file = "${string.substring(out, 0, at)}${name}"
+    err = fs.write_binary(file, string.bytes(png.png_of(px, w, h, 0xffffff)))
+    if err != "" { println("gallery: could not write ${file}: ${err}"); exit(1) }
+}
 
 // Many frames one under another in one picture, played by the page in
 // `lasts` thousandths of a second with a rest at the end, over and over.

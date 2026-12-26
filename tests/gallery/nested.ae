@@ -19,7 +19,7 @@ import ae2d.draw
 import tests.nested.tree
 import tests.nested.svg2009
 import tests.gallery.space
-import tests.gallery.book (Book, book_new, book_done, now, check, section, shot, movie, paint, apart, frame)
+import tests.gallery.book (Book, book_new, book_done, now, check, section, shot, movie, card, paint, apart, frame)
 
 extern exit(code: int)
 extern malloc(size: int) -> ptr
@@ -75,13 +75,14 @@ _part(text: string, from: string, to: string) -> string {
     return strbuilder.finish(sb)
 }
 
-as_written(b: *Book, t: ptr) {
+as_written(b: *Book, t: ptr, out: string) {
     section(b, "written", "As it is written", "The banner of the SVG Open 2009 conference, converted from its SVG group for group: the same names, the same nesting, the same path data. Not carried: its three texts and its drop shadows.", "as_written")
     s, lost = whole(t)
     d, ms = paint(s, W, H)
     check(b, "every shape carried and drawn: ${scene.scene_count(s)} items, ${lost} lost, ${draw.draw_skipped(d)} skipped", lost == 0 && draw.draw_skipped(d) == 0)
     check(b, "${tree.tree_count(t)} groups, ${tree.tree_depth(t)} deep", tree.tree_count(t) == 16 && tree.tree_depth(t) == 4)
     shot(b, draw.draw_pixels(d), W, H, 0xffffff, 0, "The picture", "Built by <a href=\"https://github.com/aether-lang-dev/ae2d/blob/main/tests/nested/svg2009.ae\" target=\"_blank\" rel=\"noopener\">tests/nested/svg2009.ae</a>, with the words of <a href=\"https://github.com/aether-lang-dev/ae2d/blob/main/tests/nested/tree.ae\" target=\"_blank\" rel=\"noopener\">tests/nested/tree.ae</a>.", ms)
+    card(out, "card-svg2009.png", draw.draw_pixels(d), W, H)
     source, _e = fs.read("tests/nested/svg2009.ae")
     _p = strbuilder.append(b.sb, "<pre>")
     _q = strbuilder.append(b.sb, _plain(_part(source, "id(\"Clouds\")", "id(\"Buildings\")")))
@@ -328,19 +329,19 @@ three(b: *Book, t: ptr) {
 }
 
 main() {
+    out = os_getenv("AE2D_NESTED")
+    if out == null { out = "build/gallery/svg2009.html" }
     b = book_new("tests/gallery/nested.ae")
     t = svg2009.svg2009()
-    as_written(b, t)
+    as_written(b, t, out)
     by_name(b, t)
     moved(b, t)
     opening(b, t)
     close_up(b, t)
     three(b, t)
-    out = os_getenv("AE2D_NESTED")
-    if out == null { out = "build/gallery/svg2009.html" }
     failed = book_done(b, out, "ae2d: a nested picture",
         "Test results to look at, on a picture written as SVG is: groups in groups, with names. Every picture below was drawn by ae2d when this page was made and links to the code that made it.",
-        "<a href=\"index.html\"><b>First page: the tiger</b></a><a href=\"#written\">As it is written</a><a href=\"#groups\">Group by group</a><a href=\"#moved\">Moved by name</a><a href=\"#opening\">How it opened</a><a href=\"#zoom\">Close up</a><a href=\"#three\">Three dimensions (test code)</a>",
+        "<a href=\"index.html\"><b>ae2d</b></a><a href=\"tiger.html\"><b>The tiger</b></a><a href=\"#written\">As it is written</a><a href=\"#groups\">Group by group</a><a href=\"#moved\">Moved by name</a><a href=\"#opening\">How it opened</a><a href=\"#zoom\">Close up</a><a href=\"#three\">Three dimensions (test code)</a>",
         "Made by tests/gallery/nested.ae. The picture is the SVG Open 2009 conference banner, test data kept apart from ae2d's MIT package: see tests/nested/NOTICE.md. The words it is written in (tests/nested/tree.ae) and the section on three dimensions are test code and are not part of the package.")
     if failed > 0 { exit(1) }
 }

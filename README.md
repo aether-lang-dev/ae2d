@@ -1,11 +1,13 @@
 # ae2d
 
 2D vector pictures for Aether, held as data and drawn two ways: on the CPU
-to pixels, or composited by a GPU, to the same picture byte for byte.
+to pixels, or composited by a GPU, to the same picture within 2 of 255 a
+channel. <https://aether-lang-dev.github.io/ae2d/> shows it.
 
 It is a package of its own so that a UI toolkit and a 3D engine can both use
-it and neither has to depend on the other. aether-ui's AeVG builds its scenes
-and draws them with it; an engine draws the same scenes over its own frame.
+it and neither has to depend on the other. aether-ui's AeVG can draw
+with it in place of the operating system's 2D library
+(`AETHER_UI_VG=own`); an engine draws the same scenes over its own frame.
 Plain functions over buffers the caller owns, and nothing imported but
 Aether's standard library. `ae2d.gl` alone calls out, to the OpenGL the host
 has current.
@@ -46,10 +48,10 @@ on its reference scenes.
 
 ## The gallery: test results to look at
 
-    sh tests/gallery/run.sh          # writes build/gallery/index.html
+    sh tests/gallery/run.sh          # writes build/gallery/tiger.html and svg2009.html
 
-The latest published run is at <https://aether-lang-dev.github.io/ae2d/>. The
-page is a test result and is never committed: the `Gallery` workflow draws it
+The latest published run is at <https://aether-lang-dev.github.io/ae2d/>, behind
+a front page (`web/`) that says what ae2d is for. The gallery is a test result and is never committed: the `Gallery` workflow draws it
 and deploys it to GitHub Pages when someone runs it (`gh workflow run gallery`).
 
 One self-contained HTML page of about fifty pictures, every one drawn by ae2d

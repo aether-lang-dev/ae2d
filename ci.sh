@@ -49,7 +49,7 @@ else
 fi
 
 # The gallery: the tiger drawn some fifty ways, each with its checks, as one
-# HTML page (build/gallery/index.html). Its 3D section is test code.
+# HTML page (build/gallery). Its 3D section is test code.
 if gal="$(HOST_CC="$CC" sh tests/gallery/run.sh 2>&1)"; then
     echo "  OK   $(echo "$gal" | tail -1)"
 else

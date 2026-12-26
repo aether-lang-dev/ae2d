@@ -42,7 +42,7 @@ jobs:
       - name: Draw the gallery
         run: |
           ae --version
-          sh tests/gallery/run.sh site/index.html
+          sh tests/gallery/run.sh site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

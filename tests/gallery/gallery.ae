@@ -1,6 +1,6 @@
 // tests/gallery/gallery.ae — ae2d's test results as one page to look at.
 //
-//   sh tests/gallery/run.sh          writes build/gallery/index.html
+//   sh tests/gallery/run.sh          writes build/gallery/tiger.html
 //
 // Every picture on the page is drawn here, now, by ae2d's CPU rasteriser
 // (and one by its GPU consumer), from the tiger of tests/gpl as baked
@@ -25,7 +25,7 @@ import ae2d.gpu
 import ae2d.gpusoft
 import tests.gpl.tiger
 import tests.gallery.png
-import tests.gallery.book (Book, book_new, book_done, now, check, section, shot, film, paint, apart, inked, frame)
+import tests.gallery.book (Book, book_new, book_done, now, check, section, shot, film, card, paint, apart, inked, frame)
 import tests.gallery.space
 
 extern exit(code: int)
@@ -338,7 +338,7 @@ pop(k: int, class: int) -> int {
     if class == 0 { return 0xf15a24 } if class == 1 { return 0x00a99d } if class == 2 { return 0x3b0d0d } if class == 3 { return 0xffe9c7 } return 0xfcee21
 }
 
-popart(b: *Book) {
+popart(b: *Book, out: string) {
     section(b, "pop", "Restyled by rule: nine tigers", "The nearest thing ae2d has to a stylesheet. A colour is a record of its own that shapes point at, so restyling is rewriting colour records: no shape is touched and nothing is baked again. The package gives the means (every paint can be read and set, and scene_id and scene_find name groups of items). The rule itself, which colours count as coat and which as stripe, is twenty lines of this test. There is no selector language in ae2d; aether-ui's SVG loader applies real CSS before a picture ever becomes records.", "popart")
     w = 801
     cell = 267
@@ -390,6 +390,7 @@ popart(b: *Book) {
     check(b, "${changed} colour records rewritten, ${scene.scene_count(s)} items and their shapes untouched", changed > 9 * 20 && scene.scene_count(s) == 9 * 306)
     check(b, "redrawn from the scene's damage it is the picture drawn whole (${far} bytes differ)", far == 0 && kind != draw.NONE)
     shot(b, draw.draw_pixels(d), w, w, 0xffffff, 0, "After: five colours a panel", "Each panel's colours sorted into coat, stripe, light fur and the rest by what colour they were, and each class given the panel's own. The time is the rewriting and the redraw together.", t1 - t0)
+    card(out, "card-tiger.png", draw.draw_pixels(d), w, w)
     free(first)
     draw.draw_free(d)
     draw.draw_free(d2)
@@ -809,22 +810,22 @@ three(b: *Book) {
 }
 
 main() {
+    out = os_getenv("AE2D_GALLERY")
+    if out == null { out = "build/gallery/tiger.html" }
     b = book_new("tests/gallery/gallery.ae")
     share = as_baked(b)
     sizes(b, share)
     transforms(b)
     zoom(b)
     clips(b)
-    popart(b)
+    popart(b, out)
     live(b)
     asking(b)
     consumers(b)
     three(b)
-    out = os_getenv("AE2D_GALLERY")
-    if out == null { out = "build/gallery/index.html" }
     failed = book_done(b, out, "ae2d: the tiger gallery",
         "Every picture below was drawn by ae2d when this page was made, from one set of baked records, and each lists what was checked about it. A picture is a link to the code that made it.",
-        "<a href=\"svg2009.html\"><b>Second page: a nested picture</b></a><a href=\"#baked\">As baked</a><a href=\"#sizes\">Sizes</a><a href=\"#transforms\">Transforms</a><a href=\"#zoom\">Zoom</a><a href=\"#clips\">Clips, layers, colours</a><a href=\"#pop\">Restyled by rule</a><a href=\"#live\">Live</a><a href=\"#asking\">Asking a scene</a><a href=\"#consumers\">CPU and GPU</a><a href=\"#three\">Three dimensions (test code)</a>",
+        "<a href=\"index.html\"><b>ae2d</b></a><a href=\"svg2009.html\"><b>The nested picture</b></a><a href=\"#baked\">As baked</a><a href=\"#sizes\">Sizes</a><a href=\"#transforms\">Transforms</a><a href=\"#zoom\">Zoom</a><a href=\"#clips\">Clips, layers, colours</a><a href=\"#pop\">Restyled by rule</a><a href=\"#live\">Live</a><a href=\"#asking\">Asking a scene</a><a href=\"#consumers\">CPU and GPU</a><a href=\"#three\">Three dimensions (test code)</a>",
         "Made by tests/gallery/gallery.ae. The tiger is the <a href=\"https://commons.wikimedia.org/wiki/File:Ghostscript_Tiger.svg\" target=\"_blank\" rel=\"noopener\">Ghostscript tiger</a> (Wikimedia Commons), GPL, kept as test data in tests/gpl (see its NOTICE); ae2d itself is MIT and has none of it. The section on three dimensions is test code and is not part of the package.")
     if failed > 0 { exit(1) }
 }
