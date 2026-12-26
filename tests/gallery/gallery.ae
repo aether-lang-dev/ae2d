@@ -423,6 +423,81 @@ clips(b: *Book) {
     scene.scene_free(s)
 }
 
+// ------------------------------------------------------------------ pop art
+
+// Panel k's colour for a class of the tiger's colours: 0 the ground behind
+// it, 1 the coat, 2 the dark stripes, 3 the light fur, 4 everything else
+// (eye, mouth).
+pop(k: int, class: int) -> int {
+    if k == 0 { if class == 0 { return 0xffd400 } if class == 1 { return 0xff2d95 } if class == 2 { return 0x1b1464 } if class == 3 { return 0xffffff } return 0x00c2ff }
+    if k == 1 { if class == 0 { return 0x00b3a4 } if class == 1 { return 0xffe600 } if class == 2 { return 0xd4145a } if class == 3 { return 0xfff3d6 } return 0x2e3192 }
+    if k == 2 { if class == 0 { return 0xff5a36 } if class == 1 { return 0x29abe2 } if class == 2 { return 0x111111 } if class == 3 { return 0xfff200 } return 0x8cc63f }
+    if k == 3 { if class == 0 { return 0x662d91 } if class == 1 { return 0x8cc63f } if class == 2 { return 0x2b0a3d } if class == 3 { return 0xffc0e0 } return 0xff7f00 }
+    if k == 4 { if class == 0 { return 0xf2f2f2 } if class == 1 { return 0xed1c24 } if class == 2 { return 0x000000 } if class == 3 { return 0xffffff } return 0xffd400 }
+    if k == 5 { if class == 0 { return 0xff7bac } if class == 1 { return 0x3fa9f5 } if class == 2 { return 0x7a0045 } if class == 3 { return 0xfffbcc } return 0x39b54a }
+    if k == 6 { if class == 0 { return 0x0071bc } if class == 1 { return 0xfbb03b } if class == 2 { return 0x002a4d } if class == 3 { return 0xc7f0ff } return 0xed1e79 }
+    if k == 7 { if class == 0 { return 0x8cc63f } if class == 1 { return 0x93278f } if class == 2 { return 0x0b3d0b } if class == 3 { return 0xfcee21 } return 0xf15a24 }
+    if class == 0 { return 0xf15a24 } if class == 1 { return 0x00a99d } if class == 2 { return 0x3b0d0d } if class == 3 { return 0xffe9c7 } return 0xfcee21
+}
+
+popart(b: *Book) {
+    section(b, "pop", "Restyled by rule: nine tigers", "The nearest thing ae2d has to a stylesheet. A colour is a record of its own that shapes point at, so restyling is rewriting colour records: no shape is touched and nothing is baked again. The package gives the means (every paint can be read and set, and scene_id and scene_find name groups of items). The rule itself, which colours count as coat and which as stripe, is twenty lines of this test. There is no selector language in ae2d; aether-ui's SVG loader applies real CSS before a picture ever becomes records.")
+    w = 801
+    cell = 267
+    z = cell / SIDE
+    s = scene.scene_new(w, w, 1.0)
+    first = malloc(10 * 4)
+    for (k = 0; k < 9; k++) {
+        ox = (k % 3) * cell * 1.0
+        oy = (k / 3) * cell * 1.0
+        g = scene.scene_paint_solid(s, ((pop(k, 0) >> 16) & 255) * 1.0, ((pop(k, 0) >> 8) & 255) * 1.0, (pop(k, 0) & 255) * 1.0, 1.0)
+        scene.scene_use_xf(s, 0)
+        _r = scene.scene_rect(s, ox, oy, ox + cell, oy + cell, 0.0, 0.0, g)
+        mem.set_int_unchecked(first, k * 4, scene.scene_paint_count(s))
+        x = scene.scene_xf(s, 0, z, 0.0, 0.0, z, ox, oy)
+        tiger.tiger(s, x)
+    }
+    mem.set_int_unchecked(first, 9 * 4, scene.scene_paint_count(s) + 1)
+    scene.scene_settle(s)
+    d, ms0 = paint(s, w, w)
+    shot(b, draw.draw_pixels(d), w, w, 0xffffff, 0, "Before", "Nine tigers, each with its own copy of the 305 shapes' colours, on nine grounds.", ms0)
+
+    scene.scene_damage_clear(s)
+    f = scene.scene_floats(s)
+    changed = 0
+    long t0 = now()
+    for (k = 0; k < 9; k++) {
+        // the paints of panel k: from its first to the next panel's ground
+        last = mem.get_int_unchecked(first, (k + 1) * 4) - 1
+        for (i = mem.get_int_unchecked(first, k * 4); i < last; i++) {
+            o = scene.scene_paint_at(s, i)
+            r = floatarr.get_unchecked(f, o + 3)
+            g = floatarr.get_unchecked(f, o + 4)
+            bl = floatarr.get_unchecked(f, o + 5)
+            light = 0.3 * r + 0.59 * g + 0.11 * bl
+            class = 4
+            if r > g + 30.0 && g > bl + 20.0 && r - bl > 90.0 { class = 1 }
+            else if light < 70.0 { class = 2 }
+            else if light > 190.0 && r - bl < 60.0 { class = 3 }
+            c = pop(k, class)
+            scene.scene_paint_set_solid(s, i, ((c >> 16) & 255) * 1.0, ((c >> 8) & 255) * 1.0, (c & 255) * 1.0, floatarr.get_unchecked(f, o + 6))
+            changed = changed + 1
+        }
+    }
+    kind = draw.draw_damage(d, s)
+    long t1 = now()
+    scene.scene_damage_clear(s)
+    d2, _m2 = paint(s, w, w)
+    worst, far = apart(draw.draw_pixels(d), draw.draw_pixels(d2), w * w * 4, 0)
+    check(b, "${changed} colour records rewritten, ${scene.scene_count(s)} items and their shapes untouched", changed > 9 * 20 && scene.scene_count(s) == 9 * 306)
+    check(b, "redrawn from the scene's damage it is the picture drawn whole (${far} bytes differ)", far == 0 && kind != draw.NONE)
+    shot(b, draw.draw_pixels(d), w, w, 0xffffff, 0, "After: five colours a panel", "Each panel's colours sorted into coat, stripe, light fur and the rest by what colour they were, and each class given the panel's own. The time is the rewriting and the redraw together.", t1 - t0)
+    free(first)
+    draw.draw_free(d)
+    draw.draw_free(d2)
+    scene.scene_free(s)
+}
+
 // ---------------------------------------------------------- asking a scene
 
 asking(b: *Book) {
@@ -756,6 +831,7 @@ main() {
     transforms(b)
     zoom(b)
     clips(b)
+    popart(b)
     asking(b)
     consumers(b)
     three(b)
@@ -772,8 +848,8 @@ main() {
     if b.failed > 0 { verdict = "<span class=\"pill fail\">${b.failed} of ${b.checks} checks FAILED</span>" }
 
     page = strbuilder.new(b.bytes * 2 + (1 << 20))
-    _h = strbuilder.append(page, "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>ae2d: the tiger gallery</title>\n<style>\n:root{--bg:#fbfaf7;--fg:#1d2126;--dim:#5d6670;--line:#dcd8cf;--card:#ffffff;--good:#1c7c4a;--bad:#b3261e;--accent:#b8520a}\n@media (prefers-color-scheme:dark){:root{--bg:#16191d;--fg:#e8e6e1;--dim:#9aa3ad;--line:#2e343b;--card:#1e2227;--good:#5fd08f;--bad:#ff8a80;--accent:#f0a35e}}\n*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}\nheader,section,footer{max-width:1320px;margin:0 auto;padding:24px 28px}\nh1{font-size:30px;margin:0 0 6px}h2{font-size:22px;margin:18px 0 4px;padding-top:18px;border-top:1px solid var(--line)}h3{font-size:15px;margin:0 0 4px}\n.lead{color:var(--dim);max-width:78ch;margin:0 0 16px}\n.meta{color:var(--dim);font-size:13px}\nnav a{color:var(--accent);margin-right:14px;text-decoration:none;white-space:nowrap}nav{margin-top:12px}\n.pill{display:inline-block;padding:3px 12px;border-radius:999px;font-weight:600;font-size:14px}.good{background:var(--good);color:#fff}.fail{background:var(--bad);color:#fff}\n.grid{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}\nfigure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;max-width:100%}\nfigure img{display:block;max-width:100%;height:auto}img.crisp{image-rendering:pixelated}\nfigcaption{padding:10px 12px 12px;max-width:400px}figure img[width=\"800\"]+figcaption{max-width:800px}\nfigcaption p{margin:0 0 6px;color:var(--dim);font-size:13px}\nfigcaption ul{margin:0;padding:0;list-style:none;font-size:13px}\nli.ok::before{content:\"\\2713  \";color:var(--good);font-weight:700}li.bad{color:var(--bad);font-weight:700}\n.ms{float:right;font-weight:400;color:var(--dim);font-variant-numeric:tabular-nums}\ntable{border-collapse:collapse;font-size:13px}td,th{padding:3px 14px 3px 0;text-align:left;border-bottom:1px solid var(--line)}td.n{text-align:right;font-variant-numeric:tabular-nums}\n</style></head><body>\n")
-    _t = strbuilder.append(page, "<header><h1>ae2d: the tiger gallery</h1><p class=\"lead\">Test results to look at. Every picture below was drawn by ae2d when this page was made, from one set of baked records, and each lists what was checked about it. ${verdict}</p><p class=\"meta\">${b.shots} pictures, ${b.checks} checks, ${took} ms in all &middot; ae2d ${rev} &middot; ${where} &middot; ${stamp}</p><nav><a href=\"#baked\">As baked</a><a href=\"#sizes\">Sizes</a><a href=\"#transforms\">Transforms</a><a href=\"#zoom\">Zoom</a><a href=\"#clips\">Clips, layers, colours</a><a href=\"#asking\">Asking a scene</a><a href=\"#consumers\">CPU and GPU</a><a href=\"#three\">Three dimensions (test code)</a><a href=\"#times\">Timings</a></nav></header>\n")
+    _h = strbuilder.append(page, "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>ae2d: the tiger gallery</title>\n<style>\n:root{--bg:#fbfaf7;--fg:#1d2126;--dim:#5d6670;--line:#dcd8cf;--card:#ffffff;--good:#1c7c4a;--bad:#b3261e;--accent:#b8520a}\n@media (prefers-color-scheme:dark){:root{--bg:#16191d;--fg:#e8e6e1;--dim:#9aa3ad;--line:#2e343b;--card:#1e2227;--good:#5fd08f;--bad:#ff8a80;--accent:#f0a35e}}\n*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}\nheader,section,footer{max-width:1320px;margin:0 auto;padding:24px 28px}\nh1{font-size:30px;margin:0 0 6px}h2{font-size:22px;margin:18px 0 4px;padding-top:18px;border-top:1px solid var(--line)}h3{font-size:15px;margin:0 0 4px}\n.lead{color:var(--dim);max-width:78ch;margin:0 0 16px}\n.meta{color:var(--dim);font-size:13px}\nnav a{color:var(--accent);margin-right:14px;text-decoration:none;white-space:nowrap}nav{margin-top:12px}\n.pill{display:inline-block;padding:3px 12px;border-radius:999px;font-weight:600;font-size:14px}.good{background:var(--good);color:#fff}.fail{background:var(--bad);color:#fff}\n.grid{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}\nfigure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;max-width:100%}\nfigure img{display:block;max-width:100%;height:auto}img.crisp{image-rendering:pixelated}\nfigcaption{padding:10px 12px 12px;max-width:400px}figure img[width=\"800\"]+figcaption,figure img[width=\"801\"]+figcaption{max-width:800px}\nfigcaption p{margin:0 0 6px;color:var(--dim);font-size:13px}\nfigcaption ul{margin:0;padding:0;list-style:none;font-size:13px}\nli.ok::before{content:\"\\2713  \";color:var(--good);font-weight:700}li.bad{color:var(--bad);font-weight:700}\n.ms{float:right;font-weight:400;color:var(--dim);font-variant-numeric:tabular-nums}\ntable{border-collapse:collapse;font-size:13px}td,th{padding:3px 14px 3px 0;text-align:left;border-bottom:1px solid var(--line)}td.n{text-align:right;font-variant-numeric:tabular-nums}\n</style></head><body>\n")
+    _t = strbuilder.append(page, "<header><h1>ae2d: the tiger gallery</h1><p class=\"lead\">Test results to look at. Every picture below was drawn by ae2d when this page was made, from one set of baked records, and each lists what was checked about it. ${verdict}</p><p class=\"meta\">${b.shots} pictures, ${b.checks} checks, ${took} ms in all &middot; ae2d ${rev} &middot; ${where} &middot; ${stamp}</p><nav><a href=\"#baked\">As baked</a><a href=\"#sizes\">Sizes</a><a href=\"#transforms\">Transforms</a><a href=\"#zoom\">Zoom</a><a href=\"#clips\">Clips, layers, colours</a><a href=\"#pop\">Restyled by rule</a><a href=\"#asking\">Asking a scene</a><a href=\"#consumers\">CPU and GPU</a><a href=\"#three\">Three dimensions (test code)</a><a href=\"#times\">Timings</a></nav></header>\n")
     _b = strbuilder.append(page, strbuilder.finish(b.sb))
     _m = strbuilder.append(page, "<section id=\"times\"><h2>Timings</h2><p class=\"lead\">Each picture drawn once, on one core, timed to the millisecond. A single run on a machine doing other things: a guide to the order of things, not a benchmark.</p><table><tr><th>Picture</th><th>Size</th><th>ms</th></tr>\n")
     _n = strbuilder.append(page, strbuilder.finish(b.times))

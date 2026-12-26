@@ -51,7 +51,8 @@ on its reference scenes.
 One self-contained HTML page of about fifty pictures, every one drawn by ae2d
 as the page is made, from the tiger's baked records: sizes from 16 pixels to
 800, turns, mirrors and shears, a tree of transforms, a zoom to 1024 times,
-clips, a layer, colours changed and redrawn by damage, a map of which item is
+clips, a layer, colours changed and redrawn by damage, nine tigers restyled
+pop-art fashion by rewriting colour records, a map of which item is
 under each pixel, and the CPU rasteriser beside the GPU consumer. Each picture
 lists what was checked about it and how long it took. The program exits 1 if
 a check fails, and `ci.sh` runs it.
