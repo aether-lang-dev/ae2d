@@ -1,0 +1,66 @@
+// tests/scenecode/sample.ae — a scene with one of everything ae2d.scenecode
+// carries: nested transforms, plain colours and both gradients, a clip, a
+// path filled and stroked from one geometry, a rectangle, a disc, a ring, a
+// layer at half opacity, a hidden item. Built by the baker and by nothing
+// else; the checker builds the baked module instead.
+
+exports ( W, H, build )
+
+import ae2d.scene
+
+const W: int = 240
+const H: int = 180
+
+build(s: ptr) {
+    outer = scene.scene_xf(s, 0, 1.0, 0.0, 0.0, 1.0, 12.0, 10.0)
+    turned = scene.scene_xf(s, outer, 0.9, 0.2, -0.2, 0.9, 30.0, 6.0)
+    ink = scene.scene_paint_solid(s, 20.0, 30.0, 60.0, 1.0)
+    red = scene.scene_paint_solid(s, 230.0, 60.0, 50.0, 0.75)
+    sky = scene.scene_paint_linear(s, 0.0, 0.0, 200.0, 0.0, 0)
+    _1 = scene.scene_paint_stop(s, sky, 0.0, 40.0, 110.0, 250.0, 255.0)
+    _2 = scene.scene_paint_stop(s, sky, 1.0, 250.0, 240.0, 120.0, 255.0)
+    sun = scene.scene_paint_radial(s, 60.0, 60.0, 40.0, 30.0, 20.0, 50.0, 55.0, 1)
+    _3 = scene.scene_paint_stop(s, sun, 0.0, 255.0, 255.0, 255.0, 255.0)
+    _4 = scene.scene_paint_stop(s, sun, 0.6, 255.0, 200.0, 40.0, 255.0)
+    _5 = scene.scene_paint_stop(s, sun, 1.0, 200.0, 60.0, 20.0, 0.0)
+
+    scene.scene_id(s, 1)
+    scene.scene_use_xf(s, outer)
+    _bg = scene.scene_rect(s, 0.0, 0.0, 210.0, 150.0, 10.0, 10.0, sky)
+
+    scene.scene_path_begin(s)
+    scene.scene_path_move(s, 20.0, 20.0)
+    scene.scene_path_line(s, 150.0, 20.0)
+    scene.scene_path_line(s, 150.0, 120.0)
+    scene.scene_path_line(s, 20.0, 120.0)
+    scene.scene_path_close(s)
+    window = scene.scene_path_end(s)
+    clip = scene.scene_clip(s, 0, window, 0)
+
+    scene.scene_id(s, 2)
+    scene.scene_use_clip(s, clip)
+    scene.scene_use_xf(s, turned)
+    scene.scene_path_begin(s)
+    scene.scene_path_move(s, 10.0, 100.0)
+    scene.scene_path_line(s, 60.0, 15.0)
+    scene.scene_path_line(s, 110.0, 100.0)
+    scene.scene_path_close(s)
+    scene.scene_path_move(s, 45.0, 80.0)
+    scene.scene_path_line(s, 60.0, 50.0)
+    scene.scene_path_line(s, 75.0, 80.0)
+    scene.scene_path_close(s)
+    hill = scene.scene_path_end(s)
+    _f = scene.scene_fill(s, hill, sun, 1)
+    _s = scene.scene_stroke(s, hill, ink, 3.5, 1, 1, 4.0)
+
+    scene.scene_id(s, 3)
+    scene.scene_use_clip(s, 0)
+    scene.scene_use_xf(s, outer)
+    _l = scene.scene_layer_begin(s)
+    _d = scene.scene_disc(s, 170.0, 40.0, 22.0, red)
+    _r = scene.scene_ring(s, 170.0, 40.0, 30.0, 4.0, ink)
+    _e = scene.scene_layer_end(s, 0.5)
+    hidden = scene.scene_rect(s, 5.0, 5.0, 60.0, 30.0, 0.0, 0.0, ink)
+    scene.scene_hide(s, hidden, 1)
+    scene.scene_use_xf(s, 0)
+}

@@ -1,0 +1,74 @@
+// tests/scenecode/check.ae — the second half: the baked module, compiled,
+// builds a scene whose picture is the sample's. Held to the reference pixels
+// within the four decimal places the numbers were written to, then appended
+// a second time under a transform, which has to be the same picture moved.
+
+import std.fs
+import std.mem
+import ae2d.scene
+import ae2d.draw
+import baked_sample
+
+extern exit(code: int)
+extern string_char_at(s: string, i: int) -> int
+
+var failed = 0
+
+check(name: string, ok: bool) {
+    if ok { println("  ok   ${name}") } else { println("  FAIL ${name}"); failed = failed + 1 }
+}
+
+main() {
+    w = baked_sample.baked_sample_width()
+    h = baked_sample.baked_sample_height()
+    check("the baked size is the sample's (${w} x ${h})", w == 240 && h == 180)
+    check("nothing was left out (${baked_sample.baked_sample_left_out()})", baked_sample.baked_sample_left_out() == 0)
+
+    s = scene.scene_new(w, h, 1.0)
+    baked_sample.baked_sample(s, 0)
+    d = draw.draw_new(w, h)
+    draw.draw_scene(d, s)
+    px = draw.draw_pixels(d)
+    check("every item drawn as asked (${draw.draw_skipped(d)} skipped)", draw.draw_skipped(d) == 0)
+
+    ref, n, err = fs.read_binary("build/scenecode_ref.rgba")
+    if err != "" || n != w * h * 4 {
+        println("FAIL no reference pixels (run tests/scenecode/bake first): ${err}")
+        exit(1)
+    }
+    worst = 0
+    off = 0
+    inked = 0
+    for (i = 0; i < w * h * 4; i++) {
+        a = mem.get_byte_unchecked(px, i)
+        b = string_char_at(ref, i)
+        if b < 0 { b = b + 256 }
+        if b != 0 { inked = inked + 1 }
+        dlt = a - b
+        if dlt < 0 { dlt = 0 - dlt }
+        if dlt > worst { worst = dlt }
+        if dlt > 1 { off = off + 1 }
+    }
+    println("  baked against built: the worst channel ${worst} of 255 off, ${off} more than 1, of ${inked} inked")
+    check("the picture has ink", inked > 10000)
+    check("the baked module draws the sample's picture", off == 0)
+
+    // Twice the size, moved: the same picture where the transform puts it.
+    s2 = scene.scene_new(w * 2 + 20, h * 2 + 20, 1.0)
+    under = scene.scene_xf(s2, 0, 2.0, 0.0, 0.0, 2.0, 20.0, 20.0)
+    baked_sample.baked_sample(s2, under)
+    d2 = draw.draw_new(w * 2 + 20, h * 2 + 20)
+    draw.draw_scene(d2, s2)
+    p2 = draw.draw_pixels(d2)
+    // The middle of the disc in the first, and where twice that is in the second.
+    r1 = mem.get_byte_unchecked(px, (50 * w + 182) * 4)
+    r2 = mem.get_byte_unchecked(p2, ((50 * 2 + 20) * (w * 2 + 20) + 182 * 2 + 20) * 4)
+    dr = r1 - r2
+    if dr < 0 { dr = 0 - dr }
+    check("under a transform it is the same picture, moved and scaled (${r1} against ${r2})", r1 > 0 && dr <= 2)
+    blank = mem.get_byte_unchecked(p2, (5 * (w * 2 + 20) + 5) * 4 + 3)
+    check("and nothing outside it (alpha ${blank} at the corner)", blank == 0)
+
+    if failed > 0 { println("scenecode: ${failed} failed"); exit(1) }
+    println("scenecode: all passed")
+}

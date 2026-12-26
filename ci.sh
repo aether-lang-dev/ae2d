@@ -32,6 +32,21 @@ for t in tests/test_*.ae; do
     fi
 done
 
+# ae2d.scenecode: a scene written out as Aether source, the source compiled,
+# and the picture it builds held to the scene's own. Two programs, since the
+# second has to import what the first wrote.
+if aetherc --lib "$ROOT" tests/scenecode/bake.ae build/scenecode_bake.c > build/scenecode.log 2>&1 \
+   && "$CC" -w build/scenecode_bake.c $(ae cflags) -o build/scenecode_bake >> build/scenecode.log 2>&1 \
+   && build/scenecode_bake >> build/scenecode.log 2>&1 \
+   && aetherc --lib "$ROOT" --lib "$ROOT/build/gen" tests/scenecode/check.ae build/scenecode_check.c >> build/scenecode.log 2>&1 \
+   && "$CC" -w build/scenecode_check.c $(ae cflags) -o build/scenecode_check >> build/scenecode.log 2>&1 \
+   && build/scenecode_check > build/scenecode.run 2>&1; then
+    echo "  OK   scenecode (baked, compiled, the same picture)"
+else
+    echo "  FAIL scenecode"; tail -15 build/scenecode.log build/scenecode.run 2>/dev/null | sed 's/^/       /'
+    FAIL=$((FAIL + 1))
+fi
+
 gl_line="$(HOST_CC="$CC" sh tests/gl/run.sh 2>&1)"
 echo "  $gl_line"
 case "$gl_line" in FAIL*) FAIL=$((FAIL + 1)) ;; esac

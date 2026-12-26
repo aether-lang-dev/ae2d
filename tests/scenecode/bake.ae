@@ -1,0 +1,30 @@
+// tests/scenecode/bake.ae — the first half of the round trip: the sample
+// scene written out as Aether source (build/gen/baked_sample.ae) and its
+// pixels kept (build/scenecode_ref.rgba) for the checker to hold the baked
+// module's picture to.
+
+import std.fs
+import std.string
+import ae2d.scene
+import ae2d.draw
+import ae2d.scenecode
+import tests.scenecode.sample
+
+extern exit(code: int)
+extern fs_write_binary_raw(path: string, data: ptr, length: int) -> int
+
+main() {
+    s = scene.scene_new(sample.W, sample.H, 1.0)
+    sample.build(s)
+    text = scenecode.scene_code(s, "baked_sample", "tests/scenecode/sample.ae")
+    _m = fs.mkdir_p("build/gen")
+    err = fs.write("build/gen/baked_sample.ae", text)
+    if err != "" { println("FAIL could not write build/gen/baked_sample.ae: ${err}"); exit(1) }
+    d = draw.draw_new(sample.W, sample.H)
+    draw.draw_scene(d, s)
+    if fs_write_binary_raw("build/scenecode_ref.rgba", draw.draw_pixels(d), sample.W * sample.H * 4) == 0 {
+        println("FAIL could not write the reference pixels")
+        exit(1)
+    }
+    println("baked: ${scene.scene_count(s)} items, ${string.length(text)} bytes of source")
+}

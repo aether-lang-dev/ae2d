@@ -84,7 +84,7 @@
 exports (
     scene_new, scene_free, scene_clear, scene_width, scene_height, scene_scale, scene_set_scale, scene_bytes,
     scene_id, scene_use_xf, scene_use_clip, scene_current_clip,
-    scene_xf, scene_xf_set, scene_xf_move, scene_xf_count, scene_world,
+    scene_xf, scene_xf_set, scene_xf_move, scene_xf_count, scene_xf_parent, scene_xf_local, scene_world,
     scene_paint_solid, scene_color, scene_paint_linear, scene_paint_radial, scene_paint_stop, scene_paint_set_solid,
     scene_paint_count, scene_paint_at,
     scene_path_begin, scene_path_move, scene_path_line, scene_path_close, scene_path_end, scene_path_points,
@@ -504,6 +504,21 @@ scene_xf_move(p: ptr, slot: int, e: float, f: float) {
 }
 
 scene_xf_count(p: ptr) -> int { s = p as *Scene; return s.xf_n }
+
+// A transform as it was given: the one it is inside (0: none), and its own
+// six numbers, not multiplied by its parents'. What a consumer that writes a
+// scene out again reads (ae2d.scenecode).
+scene_xf_parent(p: ptr, slot: int) -> int {
+    s = p as *Scene
+    if slot <= 0 || slot >= s.xf_n { return 0 }
+    return floatarr.get_unchecked(s.xfs, slot * XF) as int
+}
+scene_xf_local(p: ptr, slot: int) -> (float, float, float, float, float, float) {
+    s = p as *Scene
+    o = slot * XF + 2
+    return floatarr.get_unchecked(s.xfs, o), floatarr.get_unchecked(s.xfs, o + 1), floatarr.get_unchecked(s.xfs, o + 2),
+           floatarr.get_unchecked(s.xfs, o + 3), floatarr.get_unchecked(s.xfs, o + 4), floatarr.get_unchecked(s.xfs, o + 5)
+}
 
 // A transform with all its parents', as of the last scene_settle.
 scene_world(p: ptr, slot: int) -> (float, float, float, float, float, float) {
