@@ -1,0 +1,50 @@
+# The gallery (tests/gallery) as a web page: GitHub Pages, deployed from here.
+#
+# The page is a test RESULT: about 7 MB of pictures that do not compress, new
+# on every run. It is never committed (not to main, not to a branch of its
+# own, which every submodule clone would fetch all the same). This workflow
+# draws it and hands it to Pages as an artifact, so the latest run is at
+# https://aether-lang-dev.github.io/ae2d/ and nothing of it is in git.
+#
+# Run by hand (Actions, "Gallery", Run workflow, or `gh workflow run gallery`):
+# Actions minutes are short, and the page only needs to be new when someone
+# is going to look at it.
+name: Gallery
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  gallery:
+    runs-on: ubuntu-latest
+    env:
+      # The Aether the gallery is drawn with; a repository variable overrides.
+      AETHER_REF: ${{ vars.AETHER_REF || 'v0.1027.0' }}
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Aether toolchain
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/aether-lang-dev/aether/main/get.sh \
+            | PREFIX="$HOME/.local" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Draw the gallery
+        run: |
+          ae --version
+          sh tests/gallery/run.sh site/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

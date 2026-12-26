@@ -48,6 +48,10 @@ on its reference scenes.
 
     sh tests/gallery/run.sh          # writes build/gallery/index.html
 
+The latest published run is at <https://aether-lang-dev.github.io/ae2d/>. The
+page is a test result and is never committed: the `Gallery` workflow draws it
+and deploys it to GitHub Pages when someone runs it (`gh workflow run gallery`).
+
 One self-contained HTML page of about fifty pictures, every one drawn by ae2d
 as the page is made, from the tiger's baked records: sizes from 16 pixels to
 800, turns, mirrors and shears, a tree of transforms, a zoom to 1024 times,
