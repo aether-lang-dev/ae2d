@@ -198,7 +198,7 @@ as_baked(b: *Book) -> int {
     check(b, "nothing was left out of the bake (${tiger.tiger_left_out()} items)", tiger.tiger_left_out() == 0)
     check(b, "every item drawn as asked (${draw.draw_skipped(d)} skipped)", draw.draw_skipped(d) == 0)
     check(b, "ink on ${share / 10}.${share % 10}% of the picture, none in the corners", share > 250 && share < 700 && mem.get_byte_unchecked(draw.draw_pixels(d), 3) == 0)
-    shot(b, draw.draw_pixels(d), 800, 800, 0xffffff, 0, "800 &times; 800, one unit a pixel", "${scene.scene_count(s)} items, ${scene.scene_bytes(s)} bytes of scene. ${fills} shapes filled from ${lines} lines.", ms)
+    shot(b, draw.draw_pixels(d), 800, 800, 0xffffff, 0, "800 &times; 800, one unit a pixel", "Built by <a href=\"https://github.com/aether-lang-dev/ae2d/blob/main/tests/gpl/tiger.ae\" target=\"_blank\" rel=\"noopener\">tests/gpl/tiger.ae</a>: ${scene.scene_count(s)} items, ${scene.scene_bytes(s)} bytes of scene. ${fills} shapes filled from ${lines} lines.", ms)
     draw.draw_free(d)
     scene.scene_free(s)
     return share
