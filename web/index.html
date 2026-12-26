@@ -51,6 +51,9 @@ _drew = scene2d.refresh(page)        <i>// a frame in which nothing changed draw
 <div><dt>Quick enough to be ordinary</dt><dd>The 305-shape tiger, whole, at 800 &times; 800: about 6 ms on one core of an Apple M6. Most changes redraw less.</dd></div>
 </dl>
 
+<h2>If you know Processing</h2>
+<p>The nearest relative we know is <a href="https://processing.org/reference/PShape.html" target="_blank" rel="noopener"><code>PShape</code></a>: an SVG as an object a program can move and recolour, in a language that also draws in 3D. ae2d is like that, but <b>compiled in</b>. <code>PShape</code> reads the SVG file as the program runs; here the picture is Aether source, so there is no file to ship and no SVG reader. A scene also knows which rectangles a change touched. <code>PShape</code> is ahead on names: <code>getChild("Bridge")</code> finds a part by its SVG id, where ae2d's records carry a number for the caller to give meaning to.</p>
+
 <h2>What it is not</h2>
 <ul>
 <li><b>Not a HUD.</b> Ae3D's <code>hud</code> and <code>hudvg</code> stay as they are, and stay the way to draw one. This is for a page: laid out once, mostly still, asked what is under a point.</li>
