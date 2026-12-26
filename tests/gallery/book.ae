@@ -181,13 +181,13 @@ card(out: string, name: string, px: ptr, w: int, h: int) {
 }
 
 // Many frames one under another in one picture, played by the page in
-// `lasts` thousandths of a second with a rest at the end, over and over.
-movie(b: *Book, px: ptr, w: int, h: int, n: int, lasts: int, title: string, note: string, ms: long) {
+// `lasts` thousandths of a second, then resting for `rest`, over and over.
+movie(b: *Book, px: ptr, w: int, h: int, n: int, lasts: int, rest: int, title: string, note: string, ms: long) {
     file = png.png_of(px, w, h * n, 0xffffff)
     b.bytes = b.bytes + string.length(file)
     b.shots = b.shots + 1
-    share = lasts * 100 / (lasts + 1500)
-    _a = strbuilder.append(b.sb, "<figure><a href=\"${made_at(b, title)}\" target=\"_blank\" rel=\"noopener\" title=\"The code that made this picture\"><style>@keyframes m${b.shots}{0%{background-position:0 0;animation-timing-function:steps(${n - 1})}${share}%,100%{background-position:0 -${h * (n - 1)}px}}</style><div style=\"width:${w}px;max-width:100%;height:${h}px;background-repeat:no-repeat;animation:m${b.shots} ${lasts + 1500}ms infinite;background-image:url(data:image/png;base64,")
+    share = lasts * 100 / (lasts + rest)
+    _a = strbuilder.append(b.sb, "<figure><a href=\"${made_at(b, title)}\" target=\"_blank\" rel=\"noopener\" title=\"The code that made this picture\"><style>@keyframes m${b.shots}{0%{background-position:0 0;animation-timing-function:steps(${n - 1})}${share}%,100%{background-position:0 -${h * (n - 1)}px}}</style><div style=\"width:${w}px;max-width:100%;height:${h}px;background-repeat:no-repeat;animation:m${b.shots} ${lasts + rest}ms infinite;background-image:url(data:image/png;base64,")
     _b = strbuilder.append(b.sb, encoding.base64_encode_padded(string.bytes(file)))
     _c = strbuilder.append(b.sb, ")\"></div></a><figcaption><h3>${title} <span class=\"ms\">${ms} ms a frame</span></h3><p>${note}</p><ul>")
     _d = strbuilder.append(b.sb, strbuilder.finish(b.notes))

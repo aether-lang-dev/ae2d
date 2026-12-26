@@ -71,6 +71,10 @@ found and moved by name, and the SVG's own animations are played. The words it
 is written in, `tests/nested/tree.ae`, are test code too: they make ordinary
 ae2d records.
 
+A third, `rules.html` (`tests/gallery/rules.ae`), has pictures that are rules: a
+sunflower from one angle, a tree from a function that calls itself, a flock
+from a formula, each printed beside what it drew. It uses the package as it is.
+
 > **The 3D pictures are test code. They are not in the package.**
 > ae2d is two-dimensional: a transform is six numbers, and there is no
 > camera, no depth and no perspective anywhere under `ae2d/`. The gallery's

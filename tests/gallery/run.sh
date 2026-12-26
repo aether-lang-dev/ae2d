@@ -28,11 +28,15 @@ one nested AE2D_NESTED "$OUT/svg2009.html" > build/gallery/nested.out 2>&1 &
 second=$!
 one dial AE2D_SITE "$OUT" > build/gallery/dial.out 2>&1 &
 third=$!
+one rules AE2D_RULES "$OUT/rules.html" > build/gallery/rules.out 2>&1 &
+fourth=$!
 one gallery AE2D_GALLERY "$OUT/tiger.html"
 first_rc=$?
 wait "$second"
 second_rc=$?
 wait "$third"
 third_rc=$?
-cat build/gallery/nested.out build/gallery/dial.out
-[ "$first_rc" -eq 0 ] && [ "$second_rc" -eq 0 ] && [ "$third_rc" -eq 0 ]
+wait "$fourth"
+fourth_rc=$?
+cat build/gallery/nested.out build/gallery/dial.out build/gallery/rules.out
+[ "$first_rc" -eq 0 ] && [ "$second_rc" -eq 0 ] && [ "$third_rc" -eq 0 ] && [ "$fourth_rc" -eq 0 ]

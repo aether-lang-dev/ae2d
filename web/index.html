@@ -42,6 +42,7 @@ scene.scene_use_xf(s, hand)
 _hand = scene.scene_rect(s, -4.0, -118.0, 4.0, 26.0, 4.0, 4.0, red)
 _hub = scene.scene_disc(s, 0.0, 0.0, 11.0, red)</pre></div>
 <p><code>turned</code> is a two-line function that makes a transform; the <a href="https://github.com/aether-lang-dev/ae2d/blob/main/tests/gallery/dial.ae" target="_blank" rel="noopener">whole program</a> is on GitHub.</p>
+<p>For what a rule can do that a file cannot, see <a href="rules.html">a sunflower, a tree and a murmuration</a>.</p>
 <p>And it stays alive. Turning the hand afterwards is one call on <code>hand</code>; the sixty ticks are not touched, and only the part of the picture that changed is drawn again.</p>
 
 <h2>In a 3D world, with Ae3D</h2>
@@ -90,8 +91,9 @@ _drew = scene2d.refresh(page)        <i>// a frame in which nothing changed draw
 </ul>
 
 <h2>The evidence</h2>
-<p>Two pages of pictures, all drawn by ae2d when this site was made. Each lists what was checked about it and links to the code that made it. If a check fails, the site is not published.</p>
+<p>Three pages of pictures, all drawn by ae2d when this site was made. Each lists what was checked about it and links to the code that made it. If a check fails, the site is not published.</p>
 <div class="cards">
+<a href="rules.html"><img src="card-rules.png" alt="A sunflower head of 700 seeds in spirals" style="object-fit:contain;background:#fff"><div><b>Pictures that are rules</b><p>A sunflower from one angle, a tree from three numbers, nine hundred starlings from a formula. All moving.</p></div></a>
 <a href="tiger.html"><img src="card-tiger.png" alt="Nine tigers in pop-art colours"><div><b>The tiger</b><p>Sizes, turns, a zoom to 1024 times, clips, live recolouring, CPU beside GPU, and test-only 3D.</p></div></a>
 <a href="svg2009.html"><img src="card-svg2009.png" alt="A bridge, hills, buildings and a sun" style="object-position:0 50%"><div><b>A nested picture</b><p>Groups in groups, moved and recoloured by name, playing the opening animation of the SVG it came from.</p></div></a>
 </div>

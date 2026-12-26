@@ -255,7 +255,7 @@ opening(b: *Book, t: ptr) {
     check(b, "every one of ${n} frames, drawn from what changed, is the bytes of that scene drawn whole (${wrong} are not)", wrong == 0)
     check(b, "one scene throughout, ${items} items; nothing at all to draw in ${still} frames", scene.scene_count(s) == items)
     check(b, "played to its end it is the still picture, to the byte (${far2} differ)", far2 == 0)
-    movie(b, strip, W, H, n, (lasts * 1000.0) as int, "The opening", "${n} frames over the SVG's own ${(lasts * 1000.0) as int} thousandths of a second, then a rest.", spent / n)
+    movie(b, strip, W, H, n, (lasts * 1000.0) as int, 1500, "The opening", "${n} frames over the SVG's own ${(lasts * 1000.0) as int} thousandths of a second, then a rest.", spent / n)
     free(strip)
     draw.draw_free(d)
     draw.draw_free(d3)

@@ -1,0 +1,349 @@
+// tests/gallery/rules.ae — pictures that are rules: the site's third gallery.
+//
+//   AE2D_RULES=file rules        writes the page, build/gallery/rules.html
+//
+// Each picture is a function of a few numbers. The page prints the function
+// from this file, between its marks, beside what it drew. For the movement
+// the scene is built once, and each frame only sets transforms by working
+// the same rule out again. The program exits 1 if any check fails.
+
+import std.mem
+import std.math
+import std.string
+import std.strbuilder
+import std.fs
+import std.os (os_getenv)
+import ae2d.scene
+import ae2d.draw
+import tests.gallery.book (Book, book_new, book_done, now, check, section, shot, movie, card, paint, apart)
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+extern atan2(y: float, x: float) -> float
+
+const RAD = 0.0174532925199433
+const TURN = 6.28318530717959
+
+// The transform `slot` set to: moved to (x, y), turned by `degrees`, `size` times as big.
+place(s: ptr, slot: int, x: float, y: float, degrees: float, size: float) {
+    c = cos(degrees * RAD) * size
+    n = sin(degrees * RAD) * size
+    scene.scene_xf_set(s, slot, c, n, 0.0 - n, c, x, y)
+}
+// A new one inside `parent`.
+placed(s: ptr, parent: int, x: float, y: float, degrees: float, size: float) -> int {
+    slot = scene.scene_xf(s, parent, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    place(s, slot, x, y, degrees, size)
+    return slot
+}
+solid(s: ptr, r: float, g: float, b: float, a: float) -> int { return scene.scene_paint_solid(s, r, g, b, a) }
+
+// The lines of this file between "// [name" and "// name]", as HTML.
+printed(b: *Book, name: string) {
+    at = string.index_of(b.code, "// [${name}\n") + string.length(name) + 5
+    end = string.index_of_from(b.code, "// ${name}]", at)
+    _p = strbuilder.append(b.sb, "<pre>")
+    t = string.replace_all(string.replace_all(string.substring(b.code, at, end), "&", "&amp;"), "<", "&lt;")
+    _t = strbuilder.append(b.sb, t)
+    _e = strbuilder.append(b.sb, "</pre>\n")
+}
+
+// One frame for the film: drawn from what changed, and held to the same
+// scene drawn whole. 1 if they differ.
+frame_of(d: ptr, s: ptr, strip: ptr, k: int, w: int, h: int) -> int {
+    _k = draw.draw_damage(d, s)
+    scene.scene_damage_clear(s)
+    d2, _ms = paint(s, w, h)
+    _worst, far = apart(draw.draw_pixels(d), draw.draw_pixels(d2), w * h * 4, 0)
+    draw.draw_free(d2)
+    _c = mem.copy_at(strip, k * w * h * 4, draw.draw_pixels(d), 0, w * h * 4)
+    if far != 0 { return 1 }
+    return 0
+}
+
+// --------------------------------------------------------------- sunflower
+
+// [sunflower
+const SEEDS = 700
+
+seed(i: int, angle: float) -> (float, float) {
+    r = 6.4 * math.sqrt(i + 0.5)                 // each seed a little further out
+    return 180.0 + r * cos(i * angle * RAD), 180.0 + r * sin(i * angle * RAD)
+}
+
+sunflower(s: ptr, angle: float) -> int {
+    first = 0
+    for (i = 0; i < SEEDS; i++) {
+        x, y = seed(i, angle)
+        slot = placed(s, 0, x, y, 0.0, 1.0)
+        if i == 0 { first = slot }
+        scene.scene_use_xf(s, slot)
+        old = i / 700.0                          // the middle is youngest and darkest
+        _s = scene.scene_disc(s, 0.0, 0.0, 2.6 + 2.6 * old, solid(s, 90.0 + 165.0 * old, 40.0 + 150.0 * old, 20.0, 1.0))
+    }
+    return first
+}
+// sunflower]
+
+// The least room between two seeds' middles, less what they take up.
+room(angle: float) -> float {
+    least = 1000.0
+    for (i = 0; i < SEEDS; i++) {
+        x, y = seed(i, angle)
+        for (j = i + 1; j < SEEDS; j++) {
+            x2, y2 = seed(j, angle)
+            gap = math.sqrt((x2 - x) * (x2 - x) + (y2 - y) * (y2 - y)) - 5.2 - 2.6 * (i + j) / 700.0
+            if gap < least { least = gap }
+        }
+    }
+    return least
+}
+
+// How many seeds on from seed i its nearest neighbour outwards is, leaving
+// out `but`: the number of spirals that run through the two.
+step_from(i: int, angle: float, but: int) -> int {
+    x, y = seed(i, angle)
+    best = 0
+    least = 100000.0
+    for (j = i + 1; j < SEEDS; j++) {
+        if j - i == but { continue }
+        x2, y2 = seed(j, angle)
+        gap = (x2 - x) * (x2 - x) + (y2 - y) * (y2 - y)
+        if gap < least { least = gap; best = j - i }
+    }
+    return best
+}
+
+the_sunflower(b: *Book, out: string) {
+    section(b, "sunflower", "A sunflower is one number", "Each seed is turned by the same angle from the seed before it, and set a little further out. That is all a sunflower does. At 137.508 degrees, the golden angle, the seeds pack without touching and the spirals appear, their counts Fibonacci numbers. Nobody drew a spiral. Be out by half a degree and it falls into arms.", "the_sunflower")
+    golden = 137.50776405
+    s = scene.scene_new(360, 360, 1.0)
+    first = sunflower(s, 136.9)
+    scene.scene_settle(s)
+    d = draw.draw_new(360, 360)
+    draw.draw_scene(d, s)
+    scene.scene_damage_clear(s)
+    n = 40
+    strip = malloc(360 * 360 * 4 * n)
+    wrong = 0
+    long t0 = now()
+    for (k = 0; k < n; k++) {
+        u = k * 1.0 / (n - 1)
+        angle = golden - (1.0 - u) * (1.0 - u) * 0.6
+        for (i = 0; i < SEEDS; i++) {
+            x, y = seed(i, angle)
+            scene.scene_xf_move(s, first + i, x, y)
+        }
+        wrong = wrong + frame_of(d, s, strip, k, 360, 360)
+    }
+    long t1 = now()
+    apart_by = room(golden)
+    crowded = room(136.9)
+    check(b, "at the golden angle no two of ${SEEDS} seeds touch", apart_by > 0.0)
+    check(b, "at 136.9 degrees they do", crowded < 0.0)
+    one = step_from(560, golden, 0)
+    two = step_from(560, golden, one)
+    check(b, "near the edge a seed's nearest neighbours are ${one} and ${two} seeds on: that many spirals each way, both Fibonacci numbers", (one == 34 || one == 55 || one == 89 || one == 21) && (two == 34 || two == 55 || two == 89 || two == 21))
+    check(b, "one scene, ${scene.scene_count(s)} shapes; every one of ${n} frames is the bytes of that scene drawn whole (${wrong} are not)", wrong == 0 && scene.scene_count(s) == SEEDS)
+    movie(b, strip, 360, 360, n, 5000, 2500, "From 136.9 degrees to 137.508", "Only the angle changes. The seeds are worked out again for each frame.", (t1 - t0) / n)
+    card(out, "card-rules.png", draw.draw_pixels(d), 360, 360)
+    printed(b, "sunflower")
+    free(strip)
+    draw.draw_free(d)
+    scene.scene_free(s)
+}
+
+// -------------------------------------------------------------------- tree
+
+const LIMB = 62.0
+struct Tree {
+    left: float           // degrees each left-hand branch turns
+    right: float          // and each right-hand one
+    lean: float           // and all of them, as wind or light would have it
+    joints: int           // the first branch's transform; the rest follow it
+}
+
+// [tree
+branch(s: ptr, t: *Tree, parent: int, turned: float, depth: int) {
+    joint = placed(s, parent, 0.0, 0.0 - LIMB, turned + t.lean, 0.76)
+    scene.scene_use_xf(s, joint)
+    _w = scene.scene_rect(s, -4.0, 0.0 - LIMB, 4.0, 2.0, 4.0, 4.0, solid(s, 92.0 - depth * 4.0, 62.0 + depth * 11.0, 44.0, 1.0))
+    if depth < 9 {
+        branch(s, t, joint, 0.0 - t.left, depth + 1)       // it calls itself, twice
+        branch(s, t, joint, t.right, depth + 1)
+    }
+}
+// tree]
+
+// The same walk over the transforms alone: the tree bent to new numbers.
+// `at` is the next one to set; what it is after this branch is returned.
+bend(s: ptr, t: *Tree, at: int, turned: float, depth: int) -> int {
+    place(s, at, 0.0, 0.0 - LIMB, turned + t.lean, 0.76)
+    at = at + 1
+    if depth < 9 {
+        at = bend(s, t, at, 0.0 - t.left, depth + 1)
+        at = bend(s, t, at, t.right, depth + 1)
+    }
+    return at
+}
+
+grown(w: int, h: int, size: float, left: float, right: float, lean: float) -> (ptr, *Tree) {
+    s = scene.scene_new(w, h, 1.0)
+    t = malloc(sizeof(Tree)) as *Tree
+    t.left = left
+    t.right = right
+    t.lean = lean
+    root = placed(s, 0, w / 2.0, h - 8.0 + LIMB * size, 0.0, size)
+    t.joints = root + 1
+    branch(s, t, root, 0.0, 0)
+    scene.scene_settle(s)
+    return s, t
+}
+
+the_tree(b: *Book) {
+    section(b, "tree", "A tree is one branch and three numbers", "The function draws a branch and calls itself twice, smaller: once turned left, once turned right. How far left, how far right and which way it all leans are variables. Each branch is inside its parent's transform, so a small lean at every joint adds up on the way out, as it does in a tree.", "the_tree")
+    printed(b, "tree")
+    for (k = 0; k < 4; k++) {
+        left = 24.0
+        right = 28.0
+        lean = 0.0
+        if k == 1 { left = 12.0; right = 14.0 }
+        if k == 2 { left = 46.0; right = 46.0 }
+        if k == 3 { left = 8.0; right = 38.0; lean = -7.0 }
+        s, t = grown(300, 240, 1.15, left, right, lean)
+        d, ms = paint(s, 300, 240)
+        check(b, "1023 branches, ten deep, all drawn", scene.scene_count(s) == 1023 && draw.draw_skipped(d) == 0)
+        shot(b, draw.draw_pixels(d), 300, 240, 0xffffff, 0, "left ${left as int}, right ${right as int}, lean ${lean as int}", "", ms)
+        draw.draw_free(d)
+        scene.scene_free(s)
+        free(t as ptr)
+    }
+    w = 440
+    h = 330
+    s, t = grown(w, h, 1.6, 24.0, 24.0, 0.0)
+    d = draw.draw_new(w, h)
+    draw.draw_scene(d, s)
+    scene.scene_damage_clear(s)
+    n = 32
+    strip = malloc(w * h * 4 * n)
+    wrong = 0
+    last = 0
+    long t0 = now()
+    for (k = 0; k < n; k++) {
+        sway = sin(k * TURN / n)
+        t.lean = 9.0 * sway
+        t.left = 24.0 + 6.0 * sway
+        t.right = 24.0 - 6.0 * sway
+        last = bend(s, t, t.joints, 0.0, 0)
+        wrong = wrong + frame_of(d, s, strip, k, w, h)
+    }
+    long t1 = now()
+    check(b, "bent by setting its 1023 transforms and touching no shape", last - t.joints == 1023 && scene.scene_count(s) == 1023)
+    check(b, "every one of ${n} frames is the bytes of that scene drawn whole (${wrong} are not)", wrong == 0)
+    movie(b, strip, w, h, n, 4200, 0, "Bending left, bending right", "lean goes from -9 to 9 and back, and left and right give way to each other. One tree, grown once.", (t1 - t0) / n)
+    free(strip)
+    draw.draw_free(d)
+    scene.scene_free(s)
+    free(t as ptr)
+}
+
+// ------------------------------------------------------------- murmuration
+
+// [birds
+const BIRDS = 900
+
+// A number from 0 to 1 that is always the same for the same i.
+chance(i: int, salt: int) -> float {
+    v = sin(i * 12.9898 + salt * 78.233) * 43758.5453
+    return v - math.floor(v)
+}
+
+// Where bird i is at time t, which goes from 0 to 1 and round again.
+bird(i: int, t: float) -> (float, float) {
+    a = chance(i, 1) * TURN                              // its place in the flock, a round cloud
+    r = math.sqrt(chance(i, 2))
+    u = r * cos(a)
+    v = r * sin(a)
+    fold = sin(u * 2.6 + t * TURN) * 0.55                // a wave runs through the cloud and folds it
+    x = 320.0 + 95.0 * sin(t * TURN) + (u * 150.0 + v * 60.0 * cos(t * TURN)) * (1.0 + 0.35 * sin(t * TURN * 2.0))
+    y = 128.0 + 22.0 * cos(t * TURN * 2.0) + (v * 0.6 + fold) * 74.0
+    return x, y
+}
+
+murmuration(s: ptr, first: int, t: float) {
+    for (i = 0; i < BIRDS; i++) {
+        x, y = bird(i, t)
+        x2, y2 = bird(i, t + 0.004)                      // where it will be: the way it faces
+        place(s, first + i, x, y, atan2(y2 - y, x2 - x) / RAD, 0.5 + 0.5 * chance(i, 3))
+    }
+}
+// birds]
+
+the_birds(b: *Book) {
+    section(b, "murmuration", "A murmuration is one wave", "Nine hundred starlings at dusk. No bird has a path drawn for it: a formula says where bird i is at time t, and asking again a moment later says which way it faces. One wave runs through the flock and folds it.", "the_birds")
+    w = 640
+    h = 300
+    s = scene.scene_new(w, h, 1.0)
+    sky = scene.scene_paint_linear(s, 0.0, 0.0, 0.0, 300.0, 0)
+    _a = scene.scene_paint_stop(s, sky, 0.0, 58.0, 66.0, 110.0, 255.0)
+    _b = scene.scene_paint_stop(s, sky, 0.55, 214.0, 120.0, 110.0, 255.0)
+    _c = scene.scene_paint_stop(s, sky, 1.0, 252.0, 196.0, 120.0, 255.0)
+    _sky = scene.scene_rect(s, 0.0, 0.0, 640.0, 300.0, 0.0, 0.0, sky)
+    _sun = scene.scene_disc(s, 470.0, 262.0, 30.0, solid(s, 255.0, 236.0, 190.0, 1.0))
+    ground = solid(s, 34.0, 28.0, 44.0, 1.0)
+    _g = scene.scene_rect(s, 0.0, 268.0, 640.0, 300.0, 0.0, 0.0, ground)
+    black = solid(s, 24.0, 20.0, 34.0, 1.0)
+    first = 0
+    for (i = 0; i < BIRDS; i++) {
+        slot = placed(s, 0, 0.0, 0.0, 0.0, 1.0)
+        if i == 0 { first = slot }
+        scene.scene_use_xf(s, slot)
+        scene.scene_path_begin(s)
+        scene.scene_path_move(s, 4.0, 0.0)
+        scene.scene_path_line(s, -3.0, -5.0)
+        scene.scene_path_line(s, -1.0, 0.0)
+        scene.scene_path_line(s, -3.0, 5.0)
+        scene.scene_path_close(s)
+        _bird = scene.scene_fill(s, scene.scene_path_end(s), black, 0)
+    }
+    murmuration(s, first, 0.0)
+    scene.scene_settle(s)
+    d = draw.draw_new(w, h)
+    draw.draw_scene(d, s)
+    scene.scene_damage_clear(s)
+    n = 50
+    strip = malloc(w * h * 4 * n)
+    wrong = 0
+    long t0 = now()
+    for (k = 0; k < n; k++) {
+        murmuration(s, first, k * 1.0 / n)
+        wrong = wrong + frame_of(d, s, strip, k, w, h)
+    }
+    long t1 = now()
+    x0, y0 = bird(17, 0.0)
+    x1, y1 = bird(17, 1.0)
+    check(b, "it goes round: at time 1 a bird is where it was at time 0", math.abs_float(x1 - x0) < 0.001 && math.abs_float(y1 - y0) < 0.001)
+    check(b, "one scene, ${scene.scene_count(s)} shapes; every one of ${n} frames is the bytes of that scene drawn whole (${wrong} are not)", wrong == 0 && scene.scene_count(s) == BIRDS + 3)
+    movie(b, strip, w, h, n, 5000, 0, "Dusk", "A frame sets nine hundred transforms.", (t1 - t0) / n)
+    printed(b, "birds")
+    free(strip)
+    draw.draw_free(d)
+    scene.scene_free(s)
+}
+
+main() {
+    out = os_getenv("AE2D_RULES")
+    if out == null { out = "build/gallery/rules.html" }
+    b = book_new("tests/gallery/rules.ae")
+    the_sunflower(b, out)
+    the_tree(b)
+    the_birds(b)
+    failed = book_done(b, out, "ae2d: pictures that are rules",
+        "An SVG can hold what a rule made. It cannot hold the rule: it has no loop and no recursion unless JavaScript is put in it. Here the rule is the picture, in one language, and it moves by being worked out again. The code beside each picture is the code that drew it.",
+        "<a href=\"index.html\"><b>ae2d</b></a><a href=\"#sunflower\">Sunflower</a><a href=\"#tree\">Tree</a><a href=\"#murmuration\">Murmuration</a><a href=\"compare.html\">How it compares</a>",
+        "Made by tests/gallery/rules.ae, which uses the ae2d package as it is. The page plays frames drawn when it was made. Time a frame counts the rule, the drawing and the check against a whole redraw.")
+    if failed > 0 { exit(1) }
+}
