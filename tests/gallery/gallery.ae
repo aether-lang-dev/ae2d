@@ -498,6 +498,118 @@ popart(b: *Book) {
     scene.scene_free(s)
 }
 
+// -------------------------------------------------------------------- live
+
+// A film: `n` frames side by side in one picture, played by the page.
+film(b: *Book, px: ptr, w: int, h: int, n: int, title: string, note: string, ms: long) {
+    file = png.png_of(px, w * n, h, 0xffffff)
+    b.bytes = b.bytes + string.length(file) * 2
+    b.shots = b.shots + 1
+    data = encoding.base64_encode_padded(string.bytes(file))
+    _a = strbuilder.append(b.sb, "<figure><div class=\"film\" style=\"width:${w}px;height:${h}px;--end:-${w * n}px;animation-timing-function:steps(${n});background-image:url(data:image/png;base64,")
+    _b = strbuilder.append(b.sb, data)
+    _c = strbuilder.append(b.sb, ")\"></div><figcaption><h3>${title} <span class=\"ms\">${ms} ms a frame</span></h3><p>${note}</p><ul>")
+    _d = strbuilder.append(b.sb, strbuilder.finish(b.notes))
+    _e = strbuilder.append(b.sb, "</ul></figcaption></figure>\n<figure><img style=\"width:1200px\" width=\"${w * n}\" height=\"${h}\" alt=\"${title}, frame by frame\" src=\"data:image/png;base64,")
+    _f = strbuilder.append(b.sb, data)
+    _g = strbuilder.append(b.sb, "\"><figcaption style=\"max-width:1200px\"><h3>The same ${n} frames, side by side</h3><p>Left to right, as they were drawn.</p></figcaption></figure>\n")
+    _t = strbuilder.append(b.times, "<tr><td>${title} (a frame)</td><td>${w} &times; ${h}</td><td class=\"n\">${ms}</td></tr>\n")
+    b.notes = strbuilder.new(1024)
+}
+
+live(b: *Book) {
+    section(b, "live", "Live: one running scene, restyled frame after frame", "tiger.ae is compiled in and called once. After that the scene is data in a running program, and this is that program changing it: twenty-four frames, each one a few records rewritten and the picture redrawn from the scene's own damage. Nothing is compiled, baked or built again between frames, and the tiger's shapes are never touched. The page plays the frames; they are pictures, drawn once each while the page was made.")
+    w = 300
+    n = 24
+    z = w / SIDE
+    s = scene.scene_new(w, w, 1.0)
+    head = scene.scene_xf(s, 0, z, 0.0, 0.0, z, 0.0, 0.0)
+    tiger.tiger(s, head)
+    scene.scene_settle(s)
+    d, _m0 = paint(s, w, w)
+    scene.scene_damage_clear(s)
+    items = scene.scene_count(s)
+    f = scene.scene_floats(s)
+    np = scene.scene_paint_count(s)
+    // each colour as it was baked, to turn from
+    was = malloc(np * 3 * 8)
+    for (i = 0; i < np; i++) {
+        o = scene.scene_paint_at(s, i)
+        for (c = 0; c < 3; c++) { mem.set_float64_unchecked(was, (i * 3 + c) * 8, floatarr.get_unchecked(f, o + 3 + c)) }
+    }
+    strip = malloc(w * n * w * 4)
+    wrong = 0
+    part = 0
+    long spent = 0
+    for (k = 0; k < n; k++) {
+        long t0 = now()
+        turn = k * 6.28318530717959 / n
+        // Frames 0 to 11: the coat's hue goes once round. A hue turned is a
+        // rotation of the colour about grey.
+        if k < 12 {
+            hue = k * 6.28318530717959 / 12.0
+            ch = cos(hue)
+            sh = sin(hue)
+            for (i = 0; i < np; i++) {
+                r = mem.get_float64_unchecked(was, i * 24)
+                g = mem.get_float64_unchecked(was, i * 24 + 8)
+                bl = mem.get_float64_unchecked(was, i * 24 + 16)
+                if !(r > g + 30.0 && g > bl + 20.0) { continue }
+                nr = r * (0.299 + 0.701 * ch + 0.168 * sh) + g * (0.587 - 0.587 * ch + 0.330 * sh) + bl * (0.114 - 0.114 * ch - 0.497 * sh)
+                ng = r * (0.299 - 0.299 * ch - 0.328 * sh) + g * (0.587 + 0.413 * ch + 0.035 * sh) + bl * (0.114 - 0.114 * ch + 0.292 * sh)
+                nb = r * (0.299 - 0.300 * ch + 1.250 * sh) + g * (0.587 - 0.588 * ch - 1.050 * sh) + bl * (0.114 + 0.886 * ch - 0.203 * sh)
+                if nr < 0.0 { nr = 0.0 }
+                if ng < 0.0 { ng = 0.0 }
+                if nb < 0.0 { nb = 0.0 }
+                if nr > 255.0 { nr = 255.0 }
+                if ng > 255.0 { ng = 255.0 }
+                if nb > 255.0 { nb = 255.0 }
+                scene.scene_paint_set_solid(s, i, nr, ng, nb, floatarr.get_unchecked(f, scene.scene_paint_at(s, i) + 6))
+            }
+        } else {
+            // Frames 12 to 23: one transform changed, and the eye's colour.
+            // The head nods and comes nearer; the eyes go red and back.
+            nod = 0.2 * sin((k - 12) * 6.28318530717959 / 12.0)
+            near = z * (1.0 + 0.18 * (1.0 - cos((k - 12) * 6.28318530717959 / 12.0)) / 2.0)
+            a = near * cos(nod)
+            bb = near * sin(nod)
+            m = SIDE / 2.0
+            scene.scene_xf_set(s, head, a, bb, 0.0 - bb, a, w / 2.0 - (a * m - bb * m), w / 2.0 - (bb * m + a * m))
+            glow = (1.0 - cos((k - 12) * 6.28318530717959 / 12.0)) / 2.0
+            for (i = 0; i < np; i++) {
+                r = mem.get_float64_unchecked(was, i * 24)
+                g = mem.get_float64_unchecked(was, i * 24 + 8)
+                bl = mem.get_float64_unchecked(was, i * 24 + 16)
+                alpha = floatarr.get_unchecked(f, scene.scene_paint_at(s, i) + 6)
+                // the coat back to the colours it was baked with
+                if k == 12 && r > g + 30.0 && g > bl + 20.0 { scene.scene_paint_set_solid(s, i, r, g, bl, alpha) }
+                // the greens are the eyes
+                if g > r + 30.0 && g > bl + 60.0 { scene.scene_paint_set_solid(s, i, r + (255.0 - r) * glow, g * (1.0 - glow), bl * (1.0 - glow), alpha) }
+            }
+        }
+        kind = draw.draw_damage(d, s)
+        long t1 = now()
+        spent = spent + (t1 - t0)
+        if kind == draw.PART { part = part + 1 }
+        scene.scene_damage_clear(s)
+        // every frame against the same scene drawn whole by a new drawer
+        d2, _m2 = paint(s, w, w)
+        worst, far = apart(draw.draw_pixels(d), draw.draw_pixels(d2), w * w * 4, 0)
+        if far != 0 { wrong = wrong + 1 }
+        draw.draw_free(d2)
+        px = draw.draw_pixels(d)
+        for (y = 0; y < w; y++) { _cp = mem.copy_at(strip, (y * w * n + k * w) * 4, px, y * w * 4, w * 4) }
+    }
+    check(b, "every one of ${n} frames, drawn from damage, is the bytes of that scene drawn whole by a new drawer (${wrong} are not)", wrong == 0)
+    check(b, "it is one scene throughout: ${scene.scene_count(s)} items at the end, ${items} at the start", scene.scene_count(s) == items)
+    check(b, "${part} of ${n} frames redrew part of the picture only", part > 0)
+    film(b, strip, w, w, n, "Twelve frames of colour, twelve of movement", "First the coat's hue goes once round (the warm colours' records rewritten, a rotation of each about grey). Then one transform is set each frame, so the head nods and comes nearer, while the eyes' colours (the greens) go red and back.", spent / n)
+    free(strip)
+    free(was)
+    draw.draw_free(d)
+    scene.scene_free(s)
+}
+
 // ---------------------------------------------------------- asking a scene
 
 asking(b: *Book) {
@@ -832,6 +944,7 @@ main() {
     zoom(b)
     clips(b)
     popart(b)
+    live(b)
     asking(b)
     consumers(b)
     three(b)
@@ -848,8 +961,8 @@ main() {
     if b.failed > 0 { verdict = "<span class=\"pill fail\">${b.failed} of ${b.checks} checks FAILED</span>" }
 
     page = strbuilder.new(b.bytes * 2 + (1 << 20))
-    _h = strbuilder.append(page, "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>ae2d: the tiger gallery</title>\n<style>\n:root{--bg:#fbfaf7;--fg:#1d2126;--dim:#5d6670;--line:#dcd8cf;--card:#ffffff;--good:#1c7c4a;--bad:#b3261e;--accent:#b8520a}\n@media (prefers-color-scheme:dark){:root{--bg:#16191d;--fg:#e8e6e1;--dim:#9aa3ad;--line:#2e343b;--card:#1e2227;--good:#5fd08f;--bad:#ff8a80;--accent:#f0a35e}}\n*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}\nheader,section,footer{max-width:1320px;margin:0 auto;padding:24px 28px}\nh1{font-size:30px;margin:0 0 6px}h2{font-size:22px;margin:18px 0 4px;padding-top:18px;border-top:1px solid var(--line)}h3{font-size:15px;margin:0 0 4px}\n.lead{color:var(--dim);max-width:78ch;margin:0 0 16px}\n.meta{color:var(--dim);font-size:13px}\nnav a{color:var(--accent);margin-right:14px;text-decoration:none;white-space:nowrap}nav{margin-top:12px}\n.pill{display:inline-block;padding:3px 12px;border-radius:999px;font-weight:600;font-size:14px}.good{background:var(--good);color:#fff}.fail{background:var(--bad);color:#fff}\n.grid{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}\nfigure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;max-width:100%}\nfigure img{display:block;max-width:100%;height:auto}img.crisp{image-rendering:pixelated}\nfigcaption{padding:10px 12px 12px;max-width:400px}figure img[width=\"800\"]+figcaption,figure img[width=\"801\"]+figcaption{max-width:800px}\nfigcaption p{margin:0 0 6px;color:var(--dim);font-size:13px}\nfigcaption ul{margin:0;padding:0;list-style:none;font-size:13px}\nli.ok::before{content:\"\\2713  \";color:var(--good);font-weight:700}li.bad{color:var(--bad);font-weight:700}\n.ms{float:right;font-weight:400;color:var(--dim);font-variant-numeric:tabular-nums}\ntable{border-collapse:collapse;font-size:13px}td,th{padding:3px 14px 3px 0;text-align:left;border-bottom:1px solid var(--line)}td.n{text-align:right;font-variant-numeric:tabular-nums}\n</style></head><body>\n")
-    _t = strbuilder.append(page, "<header><h1>ae2d: the tiger gallery</h1><p class=\"lead\">Test results to look at. Every picture below was drawn by ae2d when this page was made, from one set of baked records, and each lists what was checked about it. ${verdict}</p><p class=\"meta\">${b.shots} pictures, ${b.checks} checks, ${took} ms in all &middot; ae2d ${rev} &middot; ${where} &middot; ${stamp}</p><nav><a href=\"#baked\">As baked</a><a href=\"#sizes\">Sizes</a><a href=\"#transforms\">Transforms</a><a href=\"#zoom\">Zoom</a><a href=\"#clips\">Clips, layers, colours</a><a href=\"#pop\">Restyled by rule</a><a href=\"#asking\">Asking a scene</a><a href=\"#consumers\">CPU and GPU</a><a href=\"#three\">Three dimensions (test code)</a><a href=\"#times\">Timings</a></nav></header>\n")
+    _h = strbuilder.append(page, "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>ae2d: the tiger gallery</title>\n<style>\n:root{--bg:#fbfaf7;--fg:#1d2126;--dim:#5d6670;--line:#dcd8cf;--card:#ffffff;--good:#1c7c4a;--bad:#b3261e;--accent:#b8520a}\n@media (prefers-color-scheme:dark){:root{--bg:#16191d;--fg:#e8e6e1;--dim:#9aa3ad;--line:#2e343b;--card:#1e2227;--good:#5fd08f;--bad:#ff8a80;--accent:#f0a35e}}\n*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}\nheader,section,footer{max-width:1320px;margin:0 auto;padding:24px 28px}\nh1{font-size:30px;margin:0 0 6px}h2{font-size:22px;margin:18px 0 4px;padding-top:18px;border-top:1px solid var(--line)}h3{font-size:15px;margin:0 0 4px}\n.lead{color:var(--dim);max-width:78ch;margin:0 0 16px}\n.meta{color:var(--dim);font-size:13px}\nnav a{color:var(--accent);margin-right:14px;text-decoration:none;white-space:nowrap}nav{margin-top:12px}\n.pill{display:inline-block;padding:3px 12px;border-radius:999px;font-weight:600;font-size:14px}.good{background:var(--good);color:#fff}.fail{background:var(--bad);color:#fff}\n.grid{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}\nfigure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;max-width:100%}\nfigure img{display:block;max-width:100%;height:auto}img.crisp{image-rendering:pixelated}\n.film{background-repeat:no-repeat;animation:film 2.4s infinite}@keyframes film{from{background-position:0 0}to{background-position:var(--end) 0}}\nfigcaption{padding:10px 12px 12px;max-width:400px}figure img[width=\"800\"]+figcaption,figure img[width=\"801\"]+figcaption{max-width:800px}\nfigcaption p{margin:0 0 6px;color:var(--dim);font-size:13px}\nfigcaption ul{margin:0;padding:0;list-style:none;font-size:13px}\nli.ok::before{content:\"\\2713  \";color:var(--good);font-weight:700}li.bad{color:var(--bad);font-weight:700}\n.ms{float:right;font-weight:400;color:var(--dim);font-variant-numeric:tabular-nums}\ntable{border-collapse:collapse;font-size:13px}td,th{padding:3px 14px 3px 0;text-align:left;border-bottom:1px solid var(--line)}td.n{text-align:right;font-variant-numeric:tabular-nums}\n</style></head><body>\n")
+    _t = strbuilder.append(page, "<header><h1>ae2d: the tiger gallery</h1><p class=\"lead\">Test results to look at. Every picture below was drawn by ae2d when this page was made, from one set of baked records, and each lists what was checked about it. ${verdict}</p><p class=\"meta\">${b.shots} pictures, ${b.checks} checks, ${took} ms in all &middot; ae2d ${rev} &middot; ${where} &middot; ${stamp}</p><nav><a href=\"#baked\">As baked</a><a href=\"#sizes\">Sizes</a><a href=\"#transforms\">Transforms</a><a href=\"#zoom\">Zoom</a><a href=\"#clips\">Clips, layers, colours</a><a href=\"#pop\">Restyled by rule</a><a href=\"#live\">Live</a><a href=\"#asking\">Asking a scene</a><a href=\"#consumers\">CPU and GPU</a><a href=\"#three\">Three dimensions (test code)</a><a href=\"#times\">Timings</a></nav></header>\n")
     _b = strbuilder.append(page, strbuilder.finish(b.sb))
     _m = strbuilder.append(page, "<section id=\"times\"><h2>Timings</h2><p class=\"lead\">Each picture drawn once, on one core, timed to the millisecond. A single run on a machine doing other things: a guide to the order of things, not a benchmark.</p><table><tr><th>Picture</th><th>Size</th><th>ms</th></tr>\n")
     _n = strbuilder.append(page, strbuilder.finish(b.times))
