@@ -12,7 +12,7 @@ cd "$ROOT" || exit 1
 CC="${HOST_CC:-${CC:-cc}}"
 OUT="${1:-build/gallery}"
 mkdir -p build/gallery "$OUT"
-cp web/index.html web/ae3d-table.jpg "$OUT/"
+cp web/index.html web/compare.html web/ae3d-table.jpg "$OUT/"
 one() {   # program, page's variable, page
     aetherc --lib "$ROOT" "tests/gallery/$1.ae" "build/gallery/$1.c" > "build/gallery/$1.log" 2>&1 \
       && "$CC" -O2 -w "build/gallery/$1.c" $(ae cflags) -o "build/gallery/$1" >> "build/gallery/$1.log" 2>&1 \

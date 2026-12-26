@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ae2d: how it compares</title>
+<style>
+:root{--bg:#fbfaf7;--fg:#1d2126;--dim:#5d6670;--line:#dcd8cf;--card:#fff;--accent:#b8520a}
+@media (prefers-color-scheme:dark){:root{--bg:#16191d;--fg:#e8e6e1;--dim:#9aa3ad;--line:#2e343b;--card:#1e2227;--accent:#f0a35e}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.55 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:1040px;margin:0 auto;padding:36px 24px 60px}
+h1{font-size:44px;line-height:1.1;margin:0 0 10px;letter-spacing:-.02em}h2{font-size:24px;margin:52px 0 12px}
+.lead{font-size:21px;color:var(--dim);max-width:44ch;margin:0 0 26px}p{max-width:68ch}a{color:var(--accent)}
+figure{margin:0}img{display:block;max-width:100%;height:auto;border-radius:10px}figcaption{color:var(--dim);font-size:15px;margin-top:10px;max-width:80ch}
+pre{margin:0;padding:18px;overflow-x:auto;font:14px/1.6 ui-monospace,Menlo,Consolas,monospace;background:var(--card);border:1px solid var(--line);border-radius:10px}pre i{color:var(--dim);font-style:normal}
+dl{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:22px 32px}dt{font-weight:650}dd{margin:4px 0 0;color:var(--dim);font-size:16px}
+ul{padding-left:20px;max-width:70ch}li{margin:7px 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:24px}.cards a{display:block;color:inherit;text-decoration:none;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.cards a:hover{border-color:var(--accent)}.cards img{border-radius:0;width:100%;height:200px;object-fit:cover}.cards div{padding:14px 16px}.cards b{color:var(--accent)}.cards p{margin:4px 0 0;font-size:15px;color:var(--dim)}
+footer{margin-top:52px;padding-top:18px;border-top:1px solid var(--line);color:var(--dim);font-size:14px}
+.wrap{overflow-x:auto;margin:14px 0}table{border-collapse:collapse;font-size:16px;min-width:640px;width:100%}th,td{text-align:left;vertical-align:top;padding:10px 18px 10px 0;border-bottom:1px solid var(--line)}th{font-weight:650}td:first-child{font-weight:650}nav{font-size:15px;margin-bottom:26px}nav a{margin-right:16px}
+</style></head><body><main>
+<nav><a href="index.html">ae2d</a><a href="tiger.html">The tiger</a><a href="svg2009.html">A nested picture</a></nav>
+<h1>How it compares</h1>
+<p class="lead">Other languages with a 3D side have ways to hold a 2D vector picture. What they keep, how you reach into it, and what ae2d does differently.</p>
+
+<h2>Is it a DOM? Is it SAX?</h2>
+<p>Two old ways to deal with a document. A DOM keeps the whole tree, and you ask it for parts by name. SAX keeps nothing: you hear about each part as it goes by. ae2d is neither, and nor is AeVG, the drawing language in aether-ui that can use it.</p>
+<div class="wrap"><table>
+<tr><th></th><th>What stays in memory</th><th>How you reach a part</th><th>Where the nesting is</th></tr>
+<tr><td>DOM</td><td>The whole tree</td><td>Ask, by name</td><td>In the data</td></tr>
+<tr><td>SAX</td><td>Nothing</td><td>You cannot</td><td>In the order of events</td></tr>
+<tr><td>AeVG</td><td>Its shapes, in the order they are drawn</td><td>You kept a variable, or bound it to a value</td><td>In your source</td></tr>
+<tr><td>ae2d's records</td><td>A flat list of shapes, and a tree of transforms</td><td>By position, by number, or by a point on the picture</td><td>In the transforms</td></tr>
+</table></div>
+<p>In AeVG your program is the document. It runs like a series of SAX events (open a group, a circle, close the group), but each shape is kept, so it can be moved, hidden or clicked afterwards:</p>
+<pre>bridge = g() { ... }                 <i>// you hold it: no need to find it</i></pre>
+<p>For a picture you write yourself that is a good trade. A misspelt variable does not compile; a misspelt name in a query fails when it runs. For a picture somebody else drew it is a poor one: you have no variables, only the names in the file, and ae2d does not keep them. See <a href="#next">what we would do about that</a>.</p>
+
+<h2>The neighbours</h2>
+<div class="wrap"><table>
+<tr><th></th><th>What it has</th><th>Beside ae2d</th></tr>
+<tr><td><a href="https://processing.org/reference/PShape.html" target="_blank" rel="noopener">Processing</a><br>Java</td><td><code>PShape</code> loads an SVG as an object to move and recolour, in a language that also draws in 3D. <code>getChild("Bridge")</code> finds a part by its SVG id.</td><td>The nearest relative. It reads the file as the program runs; ae2d's picture is compiled in. It has names; ae2d has numbers.</td></tr>
+<tr><td><a href="https://learn.microsoft.com/en-us/dotnet/api/system.windows.media.media3d.viewport2dvisual3d" target="_blank" rel="noopener">WPF</a><br>.NET, XAML</td><td><code>Viewport2DVisual3D</code> puts live, interactive 2D content on a 3D object.</td><td>The nearest to a page on a table in Ae3D that knows where it is pointed at. It is a part of a Windows UI toolkit; ae2d belongs to no toolkit and no engine.</td></tr>
+<tr><td><a href="https://docs.unity3d.com/Packages/com.unity.vectorgraphics@2.0/manual/index.html" target="_blank" rel="noopener">Unity</a><br>C#</td><td>The Vector Graphics package holds a <code>Scene</code> of nodes, each with its children, shapes, transform and clip.</td><td>Much the same idea of a picture. It is drawn by cutting it into triangles at a chosen fineness; ae2d works out each pixel's coverage at the size it is shown. A baked picture's curves are cut into lines for a chosen size too.</td></tr>
+<tr><td><a href="https://threejs.org/docs/pages/SVGLoader.html" target="_blank" rel="noopener">three.js</a><br>JavaScript</td><td><code>SVGLoader</code> turns an SVG into paths, which become flat or extruded meshes.</td><td>Best when you want the drawing as geometry, thick letters say. After that it is meshes and materials, not a picture.</td></tr>
+<tr><td><a href="https://github.com/linebender/bevy_vello" target="_blank" rel="noopener">Bevy with Vello</a><br>Rust</td><td><a href="https://github.com/linebender/vello" target="_blank" rel="noopener">Vello</a> is a set of fast 2D renderers, on the CPU and on the GPU, with an integration for the Bevy engine.</td><td>The one to measure against for drawing speed, on either. We have not measured.</td></tr>
+<tr><td><a href="https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_images.html" target="_blank" rel="noopener">Godot</a><br>GDScript, C#</td><td>An SVG becomes an image, by default when it is imported; as a <code>DPITexture</code> it can be redrawn as the program runs, to suit the screen.</td><td>The simplest answer, and often enough: a picture to show, not one whose parts you move.</td></tr>
+<tr><td><a href="https://developer.android.com/reference/kotlin/androidx/compose/ui/graphics/vector/ImageVector" target="_blank" rel="noopener">Jetpack Compose</a><br>Kotlin</td><td><code>ImageVector</code> is a vector picture built in code, and tools such as <a href="https://github.com/ComposeGears/Valkyrie" target="_blank" rel="noopener">Valkyrie</a> write that code from an SVG.</td><td>Not 3D, but the closest to ae2d's baked pictures: an SVG as source in the language of the program.</td></tr>
+</table></div>
+
+<h2>What ae2d puts together</h2>
+<p>None of these parts is new. We have not found them all in one place elsewhere, which is not the same as saying nobody has done it.</p>
+<ul>
+<li>The picture is source in the engine's own language, so there is no file to ship and no SVG reader.</li>
+<li>It can still be changed as the program runs, and the scene knows which rectangles a change touched.</li>
+<li>It can be asked what is under a point.</li>
+<li>A UI toolkit and a 3D engine can use the same package, and neither depends on the other.</li>
+</ul>
+
+<h2>Where the others are ahead</h2>
+<ul>
+<li><b>Text.</b> ae2d draws letters only from outlines the caller supplies.</li>
+<li><b>Names.</b> Processing finds a part of an SVG by its id.</li>
+<li><b>The GPU.</b> ae2d has a route for OpenGL and none for Vulkan.</li>
+<li><b>Age.</b> They have had years of other people's drawings thrown at them. ae2d is new and its format may still change.</li>
+</ul>
+
+<h2 id="next">Names, without a DOM</h2>
+<p>This is an idea, not something ae2d does. A picture baked from an SVG could keep a small table, from each group's name to its transform, written out as constants:</p>
+<pre>scene.scene_xf_move(s, banner.BRIDGE, 60.0, 0.0)     <i>// not built yet</i></pre>
+<p>That would give the use of <code>getChild</code> with no tree to store or keep in step, and a misspelt name would not compile. <a href="svg2009.html">The nested picture</a> shows the same thing done with a tree, in test code.</p>
+
+<footer>Checked against each project's own documentation on 26 December 2026. If we have a project wrong, <a href="https://github.com/aether-lang-dev/ae2d/issues" target="_blank" rel="noopener">tell us</a>. The names are their owners'.</footer>
+</main></body></html>
