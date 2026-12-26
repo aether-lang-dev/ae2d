@@ -86,7 +86,8 @@ under = scene.scene_xf(s, 0, 0.5, 0.0, 0.0, 0.5, 100.0, 40.0)
 badge.badge(s, under)                 // half the size, at (100, 40)
 ```
 
-`tests/gpl/tiger.ae` is the Ghostscript tiger made that way, 305 records,
+`tests/gpl/tiger.ae` is the [Ghostscript tiger](https://commons.wikimedia.org/wiki/File:Ghostscript_Tiger.svg)
+made that way, 305 records,
 drawn by `tests/test_tiger.ae`. It is GPL test data, apart from the package:
 see `tests/gpl/NOTICE.md`.
 
