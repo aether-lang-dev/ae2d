@@ -62,6 +62,13 @@ under each pixel, and the CPU rasteriser beside the GPU consumer. Each picture
 lists what was checked about it and how long it took. The program exits 1 if
 a check fails, and `ci.sh` runs it.
 
+A second page, `svg2009.html`, does the same for a picture of groups in
+groups: the SVG Open 2009 banner, in `tests/nested/svg2009.ae`, written as its
+SVG is, `g() { id("Bridge") g() { id("Cables") ... } }`. Groups are shown,
+found and moved by name, and the SVG's own animations are played. The words it
+is written in, `tests/nested/tree.ae`, are test code too: they make ordinary
+ae2d records.
+
 > **The 3D pictures are test code. They are not in the package.**
 > ae2d is two-dimensional: a transform is six numbers, and there is no
 > camera, no depth and no perspective anywhere under `ae2d/`. The gallery's

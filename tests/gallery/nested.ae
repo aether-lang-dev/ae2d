@@ -1,0 +1,346 @@
+// tests/gallery/nested.ae — the gallery's second page: a picture of groups
+// in groups, taken hold of by name.
+//
+//   sh tests/gallery/run.sh          writes build/gallery/svg2009.html
+//
+// The tiger is a flat list of shapes. This picture (tests/nested/svg2009.ae)
+// is written as its SVG was, groups in groups with names, and
+// tests/nested/tree.ae makes ae2d records of it. Both are test code: what
+// the package gives is the tree of transforms, ids on items, clips and
+// layers. The program exits 1 if any check fails.
+
+import std.mem
+import std.string
+import std.strbuilder
+import std.fs
+import std.os (os_getenv)
+import ae2d.scene
+import ae2d.draw
+import tests.nested.tree
+import tests.nested.svg2009
+import tests.gallery.space
+import tests.gallery.book (Book, book_new, book_done, now, check, section, shot, movie, paint, apart, frame)
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+const W = 850
+const H = 200
+
+// The picture in a scene of its own, w by h, `z` pixels to a unit, the point
+// (x, y) of it at the middle.
+seen_at(t: ptr, w: int, h: int, z: float, x: float, y: float) -> (ptr, int) {
+    s = scene.scene_new(w, h, 1.0)
+    under = scene.scene_xf(s, 0, z, 0.0, 0.0, z, w / 2.0 - x * z, h / 2.0 - y * z)
+    lost = tree.tree_build(t, s, under, z)
+    scene.scene_settle(s)
+    return s, lost
+}
+whole(t: ptr) -> (ptr, int) { return seen_at(t, W, H, 1.0, 425.0, 100.0) }
+
+// Text as HTML shows it.
+_plain(t: string) -> string {
+    sb = strbuilder.new(string.length(t) + 256)
+    for (i = 0; i < string.length(t); i++) {
+        c = string.char_at(t, i)
+        if c == 60 { _l = strbuilder.append(sb, "&lt;") }
+        else if c == 62 { _g = strbuilder.append(sb, "&gt;") }
+        else if c == 38 { _m = strbuilder.append(sb, "&amp;") }
+        else { _c = strbuilder.append_byte(sb, c) }
+    }
+    return strbuilder.finish(sb)
+}
+
+// ------------------------------------------------------------- as written
+
+// The lines of `text` from the one that has `from` in it to the one before
+// `to`, each cut at 96 letters.
+_part(text: string, from: string, to: string) -> string {
+    sb = strbuilder.new(4096)
+    lines = string.split(text, "\n")
+    on = false
+    for (i = 0; i < string.string_array_size(lines); i++) {
+        l = string.string_array_get(lines, i)
+        if string.contains(l, from) == 1 { on = true }
+        if on && string.contains(l, to) == 1 { break }
+        if !on { continue }
+        if string.length(l) > 8 { l = string.substring(l, 8, string.length(l)) }
+        if string.length(l) > 96 { l = string.concat(string.substring(l, 0, 92), " ...") }
+        // eight of a long run of paths are enough to show
+        _a = strbuilder.append(sb, l)
+        _n = strbuilder.append(sb, "\n")
+    }
+    string.string_array_free(lines)
+    return strbuilder.finish(sb)
+}
+
+as_written(b: *Book, t: ptr) {
+    section(b, "written", "As it is written", "The banner of the SVG Open 2009 conference, converted from its SVG group for group: the same names, the same nesting, the same path data. Not carried: its three texts and its drop shadows.", "as_written")
+    s, lost = whole(t)
+    d, ms = paint(s, W, H)
+    check(b, "every shape carried and drawn: ${scene.scene_count(s)} items, ${lost} lost, ${draw.draw_skipped(d)} skipped", lost == 0 && draw.draw_skipped(d) == 0)
+    check(b, "${tree.tree_count(t)} groups, ${tree.tree_depth(t)} deep", tree.tree_count(t) == 16 && tree.tree_depth(t) == 4)
+    shot(b, draw.draw_pixels(d), W, H, 0xffffff, 0, "The picture", "Built by <a href=\"https://github.com/aether-lang-dev/ae2d/blob/main/tests/nested/svg2009.ae\" target=\"_blank\" rel=\"noopener\">tests/nested/svg2009.ae</a>, with the words of <a href=\"https://github.com/aether-lang-dev/ae2d/blob/main/tests/nested/tree.ae\" target=\"_blank\" rel=\"noopener\">tests/nested/tree.ae</a>.", ms)
+    source, _e = fs.read("tests/nested/svg2009.ae")
+    _p = strbuilder.append(b.sb, "<pre>")
+    _q = strbuilder.append(b.sb, _plain(_part(source, "id(\"Clouds\")", "id(\"Buildings\")")))
+    _r = strbuilder.append(b.sb, _plain(_part(source, "id(\"Bridge\")", "id(\"Cables\")")))
+    _s = strbuilder.append(b.sb, "    ...</pre>\n")
+    draw.draw_free(d)
+    scene.scene_free(s)
+}
+
+// ---------------------------------------------------------- group by group
+
+by_name(b: *Book, t: ptr) {
+    section(b, "groups", "Group by group", "Each shape carries the number of the group it was written in, so a group can be shown, hidden or found by its name. Here is each named group with everything else hidden.", "by_name")
+    s, _lost = whole(t)
+    n = scene.scene_count(s)
+    total = 0
+    alone = 0
+    names = "Sky Sun Land Clouds Buildings Bridge BridgeStructure Cables"
+    list_of = string.split(names, " ")
+    d = draw.draw_new(W, H)
+    for (k = 0; k < string.string_array_size(list_of); k++) {
+        name = string.string_array_get(list_of, k)
+        at = tree.tree_find(t, name)
+        shown = 0
+        for (i = 0; i < n; i++) {
+            kind = scene.scene_kind(s, i)
+            if kind != scene.FILL && kind != scene.STROKE { continue }
+            here = tree.tree_holds(at, scene.scene_item_id(s, i) as int)
+            if here { shown = shown + 1; scene.scene_hide(s, i, 0) } else { scene.scene_hide(s, i, 1) }
+        }
+        scene.scene_settle(s)
+        long t0 = now()
+        draw.draw_scene(d, s)
+        long t1 = now()
+        check(b, "${shown} shapes, all of them drawn", shown > 0 && draw.draw_skipped(d) == 0)
+        if k < 6 { total = total + shown }
+        if k == 5 { alone = shown }
+        if k == 6 { alone = alone - shown }
+        if k == 7 { check(b, "Bridge is BridgeStructure and Cables and nothing else", alone == shown) }
+        shot(b, draw.draw_pixels(d), W, H, 0x8a929b, 420, name, "g() { id(\"${name}\") ... }", t1 - t0)
+    }
+    draw.draw_free(d)
+
+    // Every pixel asked which group it is in.
+    for (i = 0; i < n; i++) { scene.scene_hide(s, i, 0) }
+    scene.scene_settle(s)
+    map = malloc(W * H * 4)
+    long t2 = now()
+    for (y = 0; y < H; y++) {
+        for (x = 0; x < W; x++) {
+            it = scene.scene_at(s, x, y)
+            g = 0
+            if it >= 0 { g = scene.scene_item_id(s, it) as int }
+            i = (y * W + x) * 4
+            mem.set_byte_unchecked(map, i, (g * 97 + 60) % 256)
+            mem.set_byte_unchecked(map, i + 1, (g * 57 + 110) % 256)
+            mem.set_byte_unchecked(map, i + 2, (g * 151 + 30) % 256)
+            mem.set_byte_unchecked(map, i + 3, 255)
+        }
+    }
+    long t3 = now()
+    tower = tree.tree_named(t, scene.scene_item_id(s, scene.scene_at(s, 141, 60)) as int)
+    block = tree.tree_named(t, scene.scene_item_id(s, scene.scene_at(s, 480, 90)) as int)
+    check(b, "at the near tower it answers ${tower}, at the tallest building ${block}", string.equals(tower, "BridgeStructure") == 1 && string.equals(block, "Buildings") == 1)
+    shot(b, map, W, H, 0xffffff, 0, "Which group is here?", "scene_at for each pixel, coloured by the group its shape was written in.", t3 - t2)
+    free(map)
+    string.string_array_free(list_of)
+    scene.scene_free(s)
+}
+
+// ------------------------------------------------------- moved by its name
+
+moved(b: *Book, t: ptr) {
+    section(b, "moved", "One transform, and all that is inside it", "What nesting is for. A group is one transform in the scene, inside its parent's. Setting it moves everything written inside it, however deep, and nothing else: no shape is touched.", "moved")
+    s, _lost = whole(t)
+    n = scene.scene_count(s)
+    was = malloc(n * 16)
+    for (i = 0; i < n; i++) {
+        x0, y0, x1, y1 = scene.scene_box(s, i)
+        mem.set_int_unchecked(was, i * 16, x0)
+        mem.set_int_unchecked(was, i * 16 + 4, y0)
+        mem.set_int_unchecked(was, i * 16 + 8, x1)
+        mem.set_int_unchecked(was, i * 16 + 12, y1)
+    }
+    bridge = tree.tree_find(t, "Bridge")
+    scene.scene_xf_set(s, tree.tree_xf(bridge), 1.0, 0.0, 0.0, 1.0, 60.0, 30.0)
+    scene.scene_settle(s)
+    went = 0
+    wrong = 0
+    cut = 0
+    for (i = 0; i < n; i++) {
+        kind = scene.scene_kind(s, i)
+        if kind != scene.FILL && kind != scene.STROKE { continue }
+        x0, y0, x1, y1 = scene.scene_box(s, i)
+        // a box stops at the picture's edge, so one that touches it cannot say
+        if mem.get_int_unchecked(was, i * 16) <= 0 || mem.get_int_unchecked(was, i * 16 + 4) <= 0 || x1 >= W || y1 >= H || x1 <= x0 {
+            if tree.tree_holds(bridge, scene.scene_item_id(s, i) as int) { cut = cut + 1; continue }
+        }
+        dx = x0 - mem.get_int_unchecked(was, i * 16)
+        dy = y0 - mem.get_int_unchecked(was, i * 16 + 4)
+        if tree.tree_holds(bridge, scene.scene_item_id(s, i) as int) {
+            went = went + 1
+            if dx != 60 || dy != 30 { wrong = wrong + 1 }
+        } else if dx != 0 || dy != 0 { wrong = wrong + 1 }
+    }
+    d, ms = paint(s, W, H)
+    check(b, "${went} shapes of the bridge went 60 across and 30 down, and no other shape moved (${wrong} wrong; ${cut} more run off the picture's edge and cannot be measured)", went > 150 && wrong == 0)
+    shot(b, draw.draw_pixels(d), W, H, 0xffffff, 0, "Bridge moved", "scene_xf_set on Bridge. Its structure and its cables are two groups inside it.", ms)
+    draw.draw_free(d)
+
+    scene.scene_xf_set(s, tree.tree_xf(bridge), 1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    cables = tree.tree_find(t, "Cables")
+    scene.scene_xf_set(s, tree.tree_xf(cables), 0.384174, 0.0, 0.0, 0.384174, 0.28813, -104.0511)
+    d, ms = paint(s, W, H)
+    check(b, "every item drawn (${draw.draw_skipped(d)} skipped)", draw.draw_skipped(d) == 0)
+    shot(b, draw.draw_pixels(d), W, H, 0xffffff, 0, "Cables alone lifted", "The same call one group further in: the cables 40 up, the structure where it was.", ms)
+    draw.draw_free(d)
+    free(was)
+    scene.scene_free(s)
+
+    // A colour handed down.
+    t2 = svg2009.svg2009()
+    tree.fill(tree.tree_find(t2, "BridgeStructure"), "#c0362c")
+    tree.stroke(tree.tree_find(t2, "BridgeStructure"), "#7d1f18", 0.5)
+    tree.fill(tree.tree_find(t2, "Cables"), "#c0362c")
+    tree.fill(tree.tree_find(t2, "Clouds"), "#ffd9b0")
+    s2, lost = whole(t2)
+    d, ms = paint(s2, W, H)
+    check(b, "four words changed, every shape drawn (${lost} lost)", lost == 0 && draw.draw_skipped(d) == 0)
+    shot(b, draw.draw_pixels(d), W, H, 0xffffff, 0, "Colours handed down", "The bridge in its real red. A group's fill is its children's unless they have their own, so three groups' colours were changed and no shape's.", ms)
+    draw.draw_free(d)
+    scene.scene_free(s2)
+    tree.tree_free(t2)
+}
+
+// --------------------------------------------------------- how it opened
+
+opening(b: *Book, t: ptr) {
+    section(b, "opening", "How it opens", "Open the SVG in a browser and it moves: the land drops in and settles, the bridge slides across, the buildings fall and bounce, the sun comes up. Those movements are in svg2009.ae too, in the groups they move, with the SVG's own times and places. Here they are played: a program sets a few groups' transforms for each moment, in one scene that is built once.", "opening")
+    n = 61
+    s, _lost = whole(t)
+    items = scene.scene_count(s)
+    lasts = tree.tree_length(t)
+    tree.tree_play(t, s, 0.0)
+    d = draw.draw_new(W, H)
+    draw.draw_scene(d, s)
+    scene.scene_damage_clear(s)
+    strip = malloc(W * n * H * 4)
+    wrong = 0
+    still = 0
+    long spent = 0
+    for (k = 0; k < n; k++) {
+        long t0 = now()
+        tree.tree_play(t, s, lasts * k / (n - 1))
+        kind = draw.draw_damage(d, s)
+        long t1 = now()
+        spent = spent + (t1 - t0)
+        if kind == draw.NONE { still = still + 1 }
+        scene.scene_damage_clear(s)
+        d2, _m = paint(s, W, H)
+        _worst, far = apart(draw.draw_pixels(d), draw.draw_pixels(d2), W * H * 4, 0)
+        if far != 0 { wrong = wrong + 1 }
+        draw.draw_free(d2)
+        _c = mem.copy_at(strip, k * W * H * 4, draw.draw_pixels(d), 0, W * H * 4)
+    }
+    // When it has all played it is the picture that was never moved.
+    s2, _l2 = whole(t)
+    d3, _m3 = paint(s2, W, H)
+    worst, far2 = apart(draw.draw_pixels(d), draw.draw_pixels(d3), W * H * 4, 0)
+    check(b, "every one of ${n} frames, drawn from what changed, is the bytes of that scene drawn whole (${wrong} are not)", wrong == 0)
+    check(b, "one scene throughout, ${items} items; nothing at all to draw in ${still} frames", scene.scene_count(s) == items)
+    check(b, "played to its end it is the still picture, to the byte (${far2} differ)", far2 == 0)
+    movie(b, strip, W, H, n, (lasts * 1000.0) as int, "The opening", "${n} frames over the SVG's own ${(lasts * 1000.0) as int} thousandths of a second, then a rest.", spent / n)
+    free(strip)
+    draw.draw_free(d)
+    draw.draw_free(d3)
+    scene.scene_free(s)
+    scene.scene_free(s2)
+}
+
+// -------------------------------------------------------------------- zoom
+
+close_up(b: *Book, t: ptr) {
+    section(b, "zoom", "Close up, with its curves kept", "The tiger was cut into lines for 800 pixels, and from 16 times its curves show as straight pieces. This picture keeps its curves in the tree and cuts them when records are made, for the size being drawn. The left of each pair is the records made for the picture's own size, enlarged; the right is the same tree made into records again at that size.", "close_up")
+    w = 420
+    h = 300
+    for (k = 0; k < 2; k++) {
+        z = 24.0
+        x = 410.0
+        y = 17.0
+        if k == 1 { z = 60.0; x = 709.0; y = 98.0 }
+        // records for 1 pixel a unit, enlarged
+        s = scene.scene_new(w, h, 1.0)
+        under = scene.scene_xf(s, 0, z, 0.0, 0.0, z, w / 2.0 - x * z, h / 2.0 - y * z)
+        _l1 = tree.tree_build(t, s, under, 1.0)
+        scene.scene_settle(s)
+        d, ms = paint(s, w, h)
+        long small = scene.scene_bytes(s)
+        times = z as int
+        shot(b, draw.draw_pixels(d), w, h, 0xffffff, 0, "Cut for 1 time, shown at ${times}", "${small} bytes of scene.", ms)
+        s2, _l2 = seen_at(t, w, h, z, x, y)
+        d2, ms2 = paint(s2, w, h)
+        worst, far = apart(draw.draw_pixels(d), draw.draw_pixels(d2), w * h * 4, 24)
+        long big = scene.scene_bytes(s2)
+        check(b, "made again for the size, the outline is not the same: ${far} channels are more than 24 of 255 apart", far > 0 && big > small)
+        shot(b, draw.draw_pixels(d2), w, h, 0xffffff, 0, "Cut for ${times} times, shown at ${times}", "${big} bytes of scene.", ms2)
+        draw.draw_free(d)
+        draw.draw_free(d2)
+        scene.scene_free(s)
+        scene.scene_free(s2)
+    }
+}
+
+// ------------------------------------------------------ in three dimensions
+
+three(b: *Book, t: ptr) {
+    section(b, "three", "In three dimensions (test code, not the package)", "ae2d is two-dimensional and stays so. This is tests/gallery/space.ae again, which takes the records' points through a camera and gives ae2d the flat result. Here each group is lifted nearer the eye than the group painted before it: a flat drawing taken apart where its author put the joins.", "three")
+    src, _lost = whole(t)
+    w = 850
+    h = 420
+    for (k = 0; k < 4; k++) {
+        deg = 0.0
+        if k == 1 { deg = 28.0 }
+        if k == 2 { deg = 50.0 }
+        if k == 3 { deg = 72.0 }
+        sp = space.space_new(850.0, w * 1.0, w * 0.7)
+        space.space_lens(sp, w * 1.4, w / 2.0, h / 2.0)
+        space.space_offset(sp, 0.0, 325.0)
+        space.space_turn(sp, 0.0, 0.0 - deg, 0.0)
+        if k > 0 { space.space_turn_more(sp, -16.0, 0.0, 0.0) }
+        dst = scene.scene_new(w, h, 1.0)
+        lost = space.space_scene(sp, src, dst, 0.0, 1.0, 62.0, 1)
+        scene.scene_settle(dst)
+        d, ms = paint(dst, w, h)
+        check(b, "every record carried and drawn (${lost} lost, ${draw.draw_skipped(d)} skipped)", lost == 0 && draw.draw_skipped(d) == 0)
+        note = "Face on. The nearer groups are a little larger; otherwise it is the banner."
+        if k > 0 { note = "The same stack, turned: sky, sun, land, the three clouds, buildings, structure, cables." }
+        shot(b, draw.draw_pixels(d), w, h, 0x2b3440, 0, "Its groups apart, turned ${deg as int}&deg;", note, ms)
+        draw.draw_free(d)
+        scene.scene_free(dst)
+        space.space_free(sp)
+    }
+    scene.scene_free(src)
+}
+
+main() {
+    b = book_new("tests/gallery/nested.ae")
+    t = svg2009.svg2009()
+    as_written(b, t)
+    by_name(b, t)
+    moved(b, t)
+    opening(b, t)
+    close_up(b, t)
+    three(b, t)
+    out = os_getenv("AE2D_NESTED")
+    if out == null { out = "build/gallery/svg2009.html" }
+    failed = book_done(b, out, "ae2d: a nested picture",
+        "Test results to look at, on a picture written as SVG is: groups in groups, with names. Every picture below was drawn by ae2d when this page was made and links to the code that made it.",
+        "<a href=\"index.html\"><b>First page: the tiger</b></a><a href=\"#written\">As it is written</a><a href=\"#groups\">Group by group</a><a href=\"#moved\">Moved by name</a><a href=\"#opening\">How it opened</a><a href=\"#zoom\">Close up</a><a href=\"#three\">Three dimensions (test code)</a>",
+        "Made by tests/gallery/nested.ae. The picture is the SVG Open 2009 conference banner, test data kept apart from ae2d's MIT package: see tests/nested/NOTICE.md. The words it is written in (tests/nested/tree.ae) and the section on three dimensions are test code and are not part of the package.")
+    if failed > 0 { exit(1) }
+}

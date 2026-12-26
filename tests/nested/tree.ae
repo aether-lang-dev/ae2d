@@ -1,0 +1,604 @@
+// tests/nested/tree.ae — a picture written as SVG is written: groups in groups.
+//
+// TEST CODE, not the package. ae2d takes records: a flat list of shapes, each
+// naming its transform and its colour. That is right for drawing and poor for
+// reading. Here are the words to write a picture as a tree of blocks,
+//
+//     g() { id("Bridge")
+//         g() { id("Cables")
+//             matrix(0.38, 0.0, 0.0, 0.38, 0.29, -64.05)
+//             fill("url(#gold)")
+//             path("m 7,401 c 131,-1 ...")
+//         }
+//     }
+//
+// and tree_build, which makes ae2d records of it: a transform for every
+// group inside its parent's, colours handed down from group to group, a
+// layer where a group is see-through, a clip where it is clipped. Curves are
+// kept as curves until then and cut into lines for the size being drawn.
+//
+// The tree stays: tree_find(root, "Cables") is that group, and tree_xf its
+// transform in the scene, to be moved with scene.scene_xf_set. What is
+// inside it goes with it.
+//
+// Paths: M L H V C A Z, absolute and relative. Colours: #rgb, #rrggbb,
+// rgb(r, g, b), none, url(#a gradient's name). No text and no filters.
+//
+// animate_translate in a group is SVG's animateTransform of type translate
+// with fill="freeze": tree_play(root, s, 1.75) puts every group where its
+// animations have it at 1.75 seconds. A tree never played is as the SVG is
+// with its animations left out.
+
+exports ( Node, svg, g, id, path, rect, linear, clip, stop, fill, stroke, opacity, matrix, translate, clip_path, animate_translate,
+          tree_build, tree_play, tree_length, tree_find, tree_free, tree_xf, tree_name, tree_named, tree_holds, tree_count, tree_depth )
+
+import std.string
+import std.list
+import std.math
+import std.floatarr
+import ae2d.scene
+import ae2d.flatten
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+extern atan2(y: float, x: float) -> float
+
+const GROUP: int = 0
+const PATH: int = 1
+const RECT: int = 2
+const LINEAR: int = 3
+const STOP: int = 4
+const CLIP: int = 5
+const MOVE: int = 6
+
+struct Node {
+    kind: int
+    name: string
+    kids: ptr
+    a: float
+    b: float
+    c: float
+    d: float
+    e: float
+    f: float
+    fill: string       // "" : the parent's
+    stroke: string
+    wide: float        // the stroke's width, -1: the parent's
+    alpha: float
+    clip: string
+    data: string       // a path's d; a stop's colour
+    x: float           // a rect's x y w h; a gradient's x1 y1 x2 y2; a stop's offset in x
+    y: float
+    w: float
+    h: float
+    slot: int          // in the scene: a group's transform, a gradient's paint, a clip's clip
+    number: int        // a group's own number, its items' id in the scene
+}
+
+_node(_ctx: ptr, kind: int, name: string) -> *Node {
+    n = malloc(sizeof(Node)) as *Node
+    n.kind = kind
+    n.name = string.concat(name, "")
+    n.kids = list.new()
+    n.a = 1.0
+    n.b = 0.0
+    n.c = 0.0
+    n.d = 1.0
+    n.e = 0.0
+    n.f = 0.0
+    n.fill = ""
+    n.stroke = ""
+    n.wide = -1.0
+    n.alpha = 1.0
+    n.clip = ""
+    n.data = ""
+    n.x = 0.0
+    n.y = 0.0
+    n.w = 0.0
+    n.h = 0.0
+    n.slot = 0
+    n.number = 0
+    if _ctx != null {
+        up = _ctx as *Node
+        _l = list.add(up.kids, n as ptr)
+    }
+    return n
+}
+
+// ─── the words ───────────────────────────────────────────────────
+
+svg(w: float, h: float) -> ptr {
+    n = _node(null, GROUP, "svg")
+    n.w = w
+    n.h = h
+    return n as ptr
+}
+g(_ctx: ptr) -> ptr { return _node(_ctx, GROUP, "") as ptr }
+id(_ctx: ptr, name: string) { n = _ctx as *Node; n.name = string.concat(name, "") }
+path(_ctx: ptr, d: string) -> ptr {
+    n = _node(_ctx, PATH, "")
+    n.data = string.concat(d, "")
+    return n as ptr
+}
+rect(_ctx: ptr, x: float, y: float, w: float, h: float) -> ptr {
+    n = _node(_ctx, RECT, "")
+    n.x = x
+    n.y = y
+    n.w = w
+    n.h = h
+    return n as ptr
+}
+linear(_ctx: ptr, name: string, x1: float, y1: float, x2: float, y2: float) -> ptr {
+    n = _node(_ctx, LINEAR, name)
+    n.x = x1
+    n.y = y1
+    n.w = x2
+    n.h = y2
+    return n as ptr
+}
+stop(_ctx: ptr, offset: float, colour: string) {
+    n = _node(_ctx, STOP, "")
+    n.x = offset
+    n.data = string.concat(colour, "")
+}
+// An outline by name, for clip_path: the one shape in its block.
+clip(_ctx: ptr, name: string) -> ptr { return _node(_ctx, CLIP, name) as ptr }
+
+fill(_ctx: ptr, colour: string) { n = _ctx as *Node; n.fill = string.concat(colour, "") }
+stroke(_ctx: ptr, colour: string, width: float) { n = _ctx as *Node; n.stroke = string.concat(colour, ""); n.wide = width }
+opacity(_ctx: ptr, alpha: float) { n = _ctx as *Node; n.alpha = alpha }
+clip_path(_ctx: ptr, name: string) { n = _ctx as *Node; n.clip = string.concat(name, "") }
+matrix(_ctx: ptr, a: float, b: float, c: float, d: float, e: float, f: float) {
+    n = _ctx as *Node
+    n.a = a
+    n.b = b
+    n.c = c
+    n.d = d
+    n.e = e
+    n.f = f
+}
+translate(_ctx: ptr, x: float, y: float) { n = _ctx as *Node; n.e = x; n.f = y }
+
+// From `begin`, for `lasts` seconds, this group is moved through `values`,
+// "x y; x y; ...", evenly or at the fractions of the time in `times`, and
+// stays at the last.
+animate_translate(_ctx: ptr, begin: float, lasts: float, values: string, times: string) {
+    n = _node(_ctx, MOVE, times)
+    n.x = begin
+    n.y = lasts
+    n.data = string.concat(values, "")
+}
+
+// ─── the tree ────────────────────────────────────────────────────
+
+_kid(n: *Node, i: int) -> *Node { return list.get_raw(n.kids, i) as *Node }
+
+// The first group of that name, or null.
+tree_find(p: @into ptr, name: string) -> ptr {
+    n = p as *Node
+    if n.kind == GROUP && string.equals(n.name, name) == 1 { return p }
+    for (i = 0; i < list.size(n.kids); i++) {
+        got = tree_find(_kid(n, i) as ptr, name)
+        if got != null { return got }
+    }
+    return null
+}
+tree_xf(p: ptr) -> int { n = p as *Node; return n.slot }
+tree_name(p: ptr) -> string { n = p as *Node; return n.name }
+
+// The name of the group numbered `number` (scene.scene_item_id of an item),
+// "" for one with no name.
+tree_named(p: ptr, number: int) -> string {
+    n = p as *Node
+    if n.kind == GROUP && n.number == number { return n.name }
+    for (i = 0; i < list.size(n.kids); i++) {
+        got = tree_named(_kid(n, i) as ptr, number)
+        if string.length(got) > 0 { return got }
+    }
+    return ""
+}
+
+// Whether the group numbered `number` is this one or inside it.
+tree_holds(p: ptr, number: int) -> bool {
+    n = p as *Node
+    if n.kind != GROUP { return false }
+    if n.number == number { return true }
+    for (i = 0; i < list.size(n.kids); i++) {
+        if tree_holds(_kid(n, i) as ptr, number) { return true }
+    }
+    return false
+}
+
+// How many groups there are, and how deep they go.
+tree_count(p: ptr) -> int {
+    n = p as *Node
+    if n.kind != GROUP { return 0 }
+    k = 1
+    for (i = 0; i < list.size(n.kids); i++) { k = k + tree_count(_kid(n, i) as ptr) }
+    return k
+}
+tree_depth(p: ptr) -> int {
+    n = p as *Node
+    if n.kind != GROUP { return 0 }
+    most = 0
+    for (i = 0; i < list.size(n.kids); i++) {
+        d = tree_depth(_kid(n, i) as ptr)
+        if d > most { most = d }
+    }
+    return most + 1
+}
+
+tree_free(p: ptr) {
+    if p == null { return }
+    n = p as *Node
+    for (i = 0; i < list.size(n.kids); i++) { tree_free(_kid(n, i) as ptr) }
+    list.free(n.kids)
+    free(p)
+}
+
+// ─── movement ────────────────────────────────────────────────────
+
+// Number k, from 0, in a list of them.
+_nth(t: string, k: int) -> float {
+    at = 0
+    v = 0.0
+    for (i = 0; i <= k; i++) {
+        while at < string.length(t) && (_gap(string.char_at(t, at)) || string.char_at(t, at) == 59) { at = at + 1 }
+        v, at = _number(t, at)
+    }
+    return v
+}
+_pairs(t: string) -> int {
+    n = 1
+    for (i = 0; i < string.length(t); i++) { if string.char_at(t, i) == 59 { n = n + 1 } }
+    return n
+}
+
+// Every group of the built tree where its animations have it `t` seconds in.
+tree_play(p: ptr, s: ptr, t: float) {
+    n = p as *Node
+    if n.kind != GROUP { return }
+    now = null as *Node
+    for (i = 0; i < list.size(n.kids); i++) {
+        k = _kid(n, i)
+        // the last to have begun has it, and one that has ended keeps it
+        if k.kind == MOVE && k.x <= t && (now == null || k.x >= now.x) { now = k }
+        tree_play(k as ptr, s, t)
+    }
+    if now == null { return }
+    u = 1.0
+    if now.y > 0.0 { u = (t - now.x) / now.y }
+    if u > 1.0 { u = 1.0 }
+    last = _pairs(now.data) - 1
+    leg = 0
+    from = 0.0
+    to = 1.0
+    for (i = 0; i < last; i++) {
+        a = (i * 1.0) / (last * 1.0)
+        b = ((i + 1) * 1.0) / (last * 1.0)
+        if string.length(now.name) > 0 { a = _nth(now.name, i); b = _nth(now.name, i + 1) }
+        if u >= a { leg = i; from = a; to = b }
+    }
+    part = 0.0
+    if last > 0 && to > from { part = (u - from) / (to - from) }
+    x0 = _nth(now.data, leg * 2)
+    y0 = _nth(now.data, leg * 2 + 1)
+    x1 = x0
+    y1 = y0
+    if last > 0 { x1 = _nth(now.data, leg * 2 + 2); y1 = _nth(now.data, leg * 2 + 3) }
+    scene.scene_xf_set(s, n.slot, 1.0, 0.0, 0.0, 1.0, x0 + (x1 - x0) * part, y0 + (y1 - y0) * part)
+}
+
+// When the last of them ends, in seconds; 0 with none.
+tree_length(p: ptr) -> float {
+    n = p as *Node
+    most = 0.0
+    if n.kind == MOVE { most = n.x + n.y }
+    for (i = 0; i < list.size(n.kids); i++) {
+        e = tree_length(_kid(n, i) as ptr)
+        if e > most { most = e }
+    }
+    return most
+}
+
+// ─── records ─────────────────────────────────────────────────────
+
+struct Build {
+    s: ptr
+    root: *Node
+    numbers: int
+    lost: int        // words that could not be drawn: a path command, a colour's name
+}
+
+// The picture as records at the end of `s`, inside the transform `under`,
+// its curves cut for `scale` pixels to one of its units. Returns how many
+// things it could not draw.
+tree_build(p: ptr, s: ptr, under: int, scale: float) -> int {
+    b = malloc(sizeof(Build)) as *Build
+    b.s = s
+    b.root = p as *Node
+    b.numbers = 0
+    b.lost = 0
+    tol = flatten.TOLERANCE / scale
+    scene.scene_use_xf(s, under)
+    _defs(b, b.root, tol)
+    _group(b, b.root, under, scene.scene_current_clip(s), "#000", "none", 1.0, tol)
+    scene.scene_use_xf(s, under)
+    lost = b.lost
+    free(b as ptr)
+    return lost
+}
+
+_defs(b: *Build, n: *Node, tol: float) {
+    for (i = 0; i < list.size(n.kids); i++) {
+        k = _kid(n, i)
+        if k.kind == LINEAR {
+            k.slot = scene.scene_paint_linear(b.s, k.x, k.y, k.w, k.h, 0)
+            for (j = 0; j < list.size(k.kids); j++) {
+                t = _kid(k, j)
+                _ok, r, gr, bl = _colour(t.data)
+                _st = scene.scene_paint_stop(b.s, k.slot, t.x, r, gr, bl, 255.0)
+            }
+        }
+    }
+}
+
+_def(b: *Build, kind: int, name: string) -> *Node {
+    for (i = 0; i < list.size(b.root.kids); i++) {
+        k = _kid(b.root, i)
+        if k.kind == kind && string.equals(k.name, name) == 1 { return k }
+    }
+    return null
+}
+
+_group(b: *Build, n: *Node, above: int, clip_in: int, fill_in: string, stroke_in: string, wide_in: float, tol: float) {
+    s = b.s
+    n.slot = scene.scene_xf(s, above, n.a, n.b, n.c, n.d, n.e, n.f)
+    b.numbers = b.numbers + 1
+    n.number = b.numbers
+    tol = tol / math.sqrt(math.abs_float(n.a * n.d - n.b * n.c) + 0.0000001)
+    ink = fill_in
+    if string.length(n.fill) > 0 { ink = n.fill }
+    line = stroke_in
+    if string.length(n.stroke) > 0 { line = n.stroke }
+    wide = wide_in
+    if n.wide >= 0.0 { wide = n.wide }
+    cl = clip_in
+    if string.length(n.clip) > 0 {
+        c = _def(b, CLIP, n.clip)
+        if c == null { b.lost = b.lost + 1 } else {
+            scene.scene_use_xf(s, n.slot)
+            cl = scene.scene_clip(s, clip_in, _shape(b, _kid(c, 0), tol), 0)
+        }
+    }
+    scene.scene_use_clip(s, cl)
+    if n.alpha < 1.0 { _lb = scene.scene_layer_begin(s) }
+    for (i = 0; i < list.size(n.kids); i++) {
+        k = _kid(n, i)
+        if k.kind == GROUP { _group(b, k, n.slot, cl, ink, line, wide, tol); continue }
+        if k.kind != PATH && k.kind != RECT { continue }
+        scene.scene_use_xf(s, n.slot)
+        scene.scene_use_clip(s, cl)
+        scene.scene_id(s, n.number as long)
+        own = ink
+        if string.length(k.fill) > 0 { own = k.fill }
+        edge = line
+        if string.length(k.stroke) > 0 { edge = k.stroke }
+        w = wide
+        if k.wide >= 0.0 { w = k.wide }
+        geom = _shape(b, k, tol)
+        if geom < 0 { continue }
+        pf = _paint(b, own, k.alpha)
+        if pf >= 0 { _f1 = scene.scene_fill(s, geom, pf, 0) }
+        ps = _paint(b, edge, k.alpha)
+        if ps >= 0 { _s1 = scene.scene_stroke(s, geom, ps, w, 0, 0, 4.0) }
+    }
+    if n.alpha < 1.0 { _le = scene.scene_layer_end(s, n.alpha) }
+    scene.scene_use_clip(s, clip_in)
+}
+
+_paint(b: *Build, colour: string, alpha: float) -> int {
+    if string.equals(colour, "none") == 1 { return -1 }
+    if string.starts_with(colour, "url(#") == 1 {
+        d = _def(b, LINEAR, string.substring(colour, 5, string.length(colour) - 1))
+        if d == null { b.lost = b.lost + 1; return -1 }
+        return d.slot
+    }
+    ok, r, gr, bl = _colour(colour)
+    if !ok { b.lost = b.lost + 1; return -1 }
+    return scene.scene_color(b.s, r, gr, bl, alpha)
+}
+
+_hex(c: int) -> int {
+    if c >= 48 && c <= 57 { return c - 48 }
+    if c >= 65 && c <= 70 { return c - 55 }
+    if c >= 97 && c <= 102 { return c - 87 }
+    return 0
+}
+_colour(t: string) -> (bool, float, float, float) {
+    n = string.length(t)
+    if n == 4 && string.char_at(t, 0) == 35 {
+        return true, _hex(string.char_at(t, 1)) * 17.0, _hex(string.char_at(t, 2)) * 17.0, _hex(string.char_at(t, 3)) * 17.0
+    }
+    if n == 7 && string.char_at(t, 0) == 35 {
+        return true, _hex(string.char_at(t, 1)) * 16.0 + _hex(string.char_at(t, 2)),
+               _hex(string.char_at(t, 3)) * 16.0 + _hex(string.char_at(t, 4)),
+               _hex(string.char_at(t, 5)) * 16.0 + _hex(string.char_at(t, 6))
+    }
+    if string.starts_with(t, "rgb(") == 1 {
+        r, i = _number(t, 4)
+        gr, j = _number(t, i)
+        bl, _k = _number(t, j)
+        return true, r, gr, bl
+    }
+    return false, 0.0, 0.0, 0.0
+}
+
+// The number at or after `i` in `t`, past spaces and commas, and where it
+// ends. An end of `i` as it was given means there was none.
+_number(t: string, i: int) -> (float, int) {
+    n = string.length(t)
+    at = i
+    while at < n && _gap(string.char_at(t, at)) { at = at + 1 }
+    neg = false
+    if at < n && (string.char_at(t, at) == 45 || string.char_at(t, at) == 43) { neg = string.char_at(t, at) == 45; at = at + 1 }
+    v = 0.0
+    part = 0.0
+    digits = 0
+    while at < n {
+        c = string.char_at(t, at)
+        if c >= 48 && c <= 57 {
+            digits = digits + 1
+            if part > 0.0 { v = v + (c - 48) * part; part = part / 10.0 } else { v = v * 10.0 + (c - 48) }
+        } else if c == 46 && part == 0.0 { part = 0.1 } else { break }
+        at = at + 1
+    }
+    if digits == 0 { return 0.0, i }
+    if at < n && (string.char_at(t, at) == 101 || string.char_at(t, at) == 69) {
+        e, to = _number(t, at + 1)
+        at = to
+        while e < 0.0 { v = v / 10.0; e = e + 1.0 }
+        while e > 0.0 { v = v * 10.0; e = e - 1.0 }
+    }
+    if neg { v = 0.0 - v }
+    return v, at
+}
+_gap(c: int) -> bool { return c == 32 || c == 44 || c == 10 || c == 9 || c == 13 }
+
+// A node's outline as geometry in the scene, -1 for none.
+_shape(b: *Build, n: *Node, tol: float) -> int {
+    s = b.s
+    scene.scene_path_begin(s)
+    if n.kind == RECT {
+        scene.scene_path_move(s, n.x, n.y)
+        scene.scene_path_line(s, n.x + n.w, n.y)
+        scene.scene_path_line(s, n.x + n.w, n.y + n.h)
+        scene.scene_path_line(s, n.x, n.y + n.h)
+        scene.scene_path_close(s)
+        return scene.scene_path_end(s)
+    }
+    t = n.data
+    len = string.length(t)
+    v, _e = floatarr.new(8)
+    i = 0
+    x = 0.0
+    y = 0.0
+    sx = 0.0
+    sy = 0.0
+    cmd = 0
+    while true {
+        while i < len && _gap(string.char_at(t, i)) { i = i + 1 }
+        if i >= len { break }
+        c = string.char_at(t, i)
+        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { cmd = c; i = i + 1 }
+        else if cmd == 90 || cmd == 122 { b.lost = b.lost + 1; break }      // a number after a Z
+        up = cmd
+        if up >= 97 { up = up - 32 }
+        if up == 90 {
+            scene.scene_path_close(s)
+            x = sx
+            y = sy
+            continue
+        }
+        want = 2
+        if up == 72 || up == 86 { want = 1 }
+        else if up == 67 { want = 6 }
+        else if up == 65 { want = 7 }
+        else if up != 77 && up != 76 { b.lost = b.lost + 1; break }
+        short_of = false
+        for (k = 0; k < want; k++) {
+            val, to = _number(t, i)
+            if to == i { short_of = true; break }
+            floatarr.set_unchecked(v, k, val)
+            i = to
+        }
+        if short_of { b.lost = b.lost + 1; break }
+        ox = 0.0
+        oy = 0.0
+        if cmd >= 97 { ox = x; oy = y }
+        if up == 77 {
+            x = _v(v, 0) + ox
+            y = _v(v, 1) + oy
+            sx = x
+            sy = y
+            scene.scene_path_move(s, x, y)
+            cmd = cmd - 1                              // pairs after the first are lines: M then L, m then l
+        } else if up == 76 {
+            x = _v(v, 0) + ox
+            y = _v(v, 1) + oy
+            scene.scene_path_line(s, x, y)
+        } else if up == 72 {
+            x = _v(v, 0) + ox
+            scene.scene_path_line(s, x, y)
+        } else if up == 86 {
+            y = _v(v, 0) + oy
+            scene.scene_path_line(s, x, y)
+        } else if up == 67 {
+            _cubic(s, x, y, _v(v, 0) + ox, _v(v, 1) + oy, _v(v, 2) + ox, _v(v, 3) + oy, _v(v, 4) + ox, _v(v, 5) + oy, tol)
+            x = _v(v, 4) + ox
+            y = _v(v, 5) + oy
+        } else {
+            _arc(s, x, y, _v(v, 0), _v(v, 1), _v(v, 2), _v(v, 3) != 0.0, _v(v, 4) != 0.0, _v(v, 5) + ox, _v(v, 6) + oy, tol)
+            x = _v(v, 5) + ox
+            y = _v(v, 6) + oy
+        }
+    }
+    floatarr.floatarr_free(v)
+    return scene.scene_path_end(s)
+}
+_v(v: ptr, i: int) -> float { return floatarr.get_unchecked(v, i) }
+
+_cubic(s: ptr, x0: float, y0: float, x1: float, y1: float, x2: float, y2: float, x3: float, y3: float, tol: float) {
+    n = flatten.cubic_chords(x0, y0, x1, y1, x2, y2, x3, y3, tol)
+    for (k = 1; k <= n; k++) {
+        t = (k * 1.0) / (n * 1.0)
+        u = 1.0 - t
+        scene.scene_path_line(s, u * u * u * x0 + 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t * x3,
+                              u * u * u * y0 + 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t * y3)
+    }
+}
+
+// SVG's arc: from (x0, y0) to (x1, y1) on an ellipse of radii rx, ry turned
+// `turn` degrees, by the arithmetic of the SVG specification's appendix F.6.
+_arc(s: ptr, x0: float, y0: float, rx: float, ry: float, turn: float, large: bool, sweep: bool, x1: float, y1: float, tol: float) {
+    rx = math.abs_float(rx)
+    ry = math.abs_float(ry)
+    if rx < 0.000001 || ry < 0.000001 { scene.scene_path_line(s, x1, y1); return }
+    if x0 == x1 && y0 == y1 { return }
+    ph = turn * 3.14159265358979 / 180.0
+    cp = cos(ph)
+    sp = sin(ph)
+    dx = (x0 - x1) / 2.0
+    dy = (y0 - y1) / 2.0
+    px = cp * dx + sp * dy
+    py = cp * dy - sp * dx
+    over = px * px / (rx * rx) + py * py / (ry * ry)
+    if over > 1.0 { rx = rx * math.sqrt(over); ry = ry * math.sqrt(over) }
+    q = rx * rx * py * py + ry * ry * px * px
+    top = rx * rx * ry * ry - q
+    if top < 0.0 { top = 0.0 }
+    k = math.sqrt(top / q)
+    if large == sweep { k = 0.0 - k }
+    mx = k * rx * py / ry
+    my = 0.0 - k * ry * px / rx
+    cx = cp * mx - sp * my + (x0 + x1) / 2.0
+    cy = sp * mx + cp * my + (y0 + y1) / 2.0
+    a0 = atan2((py - my) / ry, (px - mx) / rx)
+    a1 = atan2((0.0 - py - my) / ry, (0.0 - px - mx) / rx)
+    da = a1 - a0
+    if sweep && da < 0.0 { da = da + 6.28318530717959 }
+    if !sweep && da > 0.0 { da = da - 6.28318530717959 }
+    big = rx
+    if ry > big { big = ry }
+    n = (math.abs_float(da) / math.sqrt(8.0 * tol / big)) as int + 2
+    if n > 256 { n = 256 }
+    for (i = 1; i < n; i++) {
+        a = a0 + da * (i * 1.0) / (n * 1.0)
+        ex = rx * cos(a)
+        ey = ry * sin(a)
+        scene.scene_path_line(s, cp * ex - sp * ey + cx, sp * ex + cp * ey + cy)
+    }
+    scene.scene_path_line(s, x1, y1)
+}
