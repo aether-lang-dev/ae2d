@@ -1,0 +1,88 @@
+// tests/gallery/png.ae — a picture as the bytes of a PNG file.
+//
+// For the gallery alone (tests/gallery/gallery.ae): ae2d makes pixels and
+// has no file format of its own. Aether's standard library and nothing else:
+// std.zlib packs the rows, std.hash sums the chunks.
+//
+// The pixels are ae2d's (RGBA, colour multiplied by alpha). A PNG here is
+// plain RGB, the picture laid over a ground: one colour (0xRRGGBB), or with
+// CHECKS a grey chequerboard that shows what is see-through.
+
+exports ( png_of, CHECKS )
+
+import std.mem
+import std.string
+import std.strbuilder
+import std.zlib
+import std.hash
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+const CHECKS: int = -1
+
+_be(sb: ptr, v: long) {
+    _a = strbuilder.append_byte(sb, ((v >> 24) & 255) as int)
+    _b = strbuilder.append_byte(sb, ((v >> 16) & 255) as int)
+    _c = strbuilder.append_byte(sb, ((v >> 8) & 255) as int)
+    _d = strbuilder.append_byte(sb, (v & 255) as int)
+}
+
+_chunk(sb: ptr, kind: string, data: string, n: int) {
+    _be(sb, n as long)
+    _k = strbuilder.append(sb, kind)
+    if n > 0 { _d = strbuilder.append_slice(sb, string.bytes(data)) }
+    long sum = hash.crc32(string.bytes(kind))
+    if n > 0 { sum = hash.crc32_update(sum, string.bytes(data)) }
+    _be(sb, sum)
+}
+
+// The PNG of `w` by `h` pixels at `px`, over `ground`. "" if it could not
+// be packed.
+png_of(px: ptr, w: int, h: int, ground: int) -> string {
+    row = w * 3 + 1
+    raw = malloc(row * h)
+    gr = (ground >> 16) & 255
+    gg = (ground >> 8) & 255
+    gb = ground & 255
+    for (y = 0; y < h; y++) {
+        o = y * row
+        mem.set_byte_unchecked(raw, o, 0)
+        for (x = 0; x < w; x++) {
+            i = (y * w + x) * 4
+            a = mem.get_byte_unchecked(px, i + 3)
+            if ground == CHECKS {
+                gr = 255
+                if (((x >> 3) + (y >> 3)) & 1) == 1 { gr = 224 }
+                gg = gr
+                gb = gr
+            }
+            k = 255 - a
+            mem.set_byte_unchecked(raw, o + 1 + x * 3, mem.get_byte_unchecked(px, i) + (gr * k + 127) / 255)
+            mem.set_byte_unchecked(raw, o + 2 + x * 3, mem.get_byte_unchecked(px, i + 1) + (gg * k + 127) / 255)
+            mem.set_byte_unchecked(raw, o + 3 + x * 3, mem.get_byte_unchecked(px, i + 2) + (gb * k + 127) / 255)
+        }
+    }
+    packed, n, err = zlib.deflate((raw as byte[])[0..row * h], 6)
+    free(raw)
+    if err != "" { return "" }
+    sb = strbuilder.new(n + 128)
+    _s1 = strbuilder.append_byte(sb, 137)
+    _s2 = strbuilder.append(sb, "PNG")
+    _s3 = strbuilder.append_byte(sb, 13)
+    _s4 = strbuilder.append_byte(sb, 10)
+    _s5 = strbuilder.append_byte(sb, 26)
+    _s6 = strbuilder.append_byte(sb, 10)
+    hd = strbuilder.new(16)
+    _be(hd, w as long)
+    _be(hd, h as long)
+    _h1 = strbuilder.append_byte(hd, 8)     // bits a channel
+    _h2 = strbuilder.append_byte(hd, 2)     // RGB
+    _h3 = strbuilder.append_byte(hd, 0)
+    _h4 = strbuilder.append_byte(hd, 0)
+    _h5 = strbuilder.append_byte(hd, 0)
+    _chunk(sb, "IHDR", strbuilder.finish(hd), 13)
+    _chunk(sb, "IDAT", packed, n)
+    _chunk(sb, "IEND", "", 0)
+    return strbuilder.finish(sb)
+}

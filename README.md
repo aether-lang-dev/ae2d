@@ -44,6 +44,28 @@ with no window and held to the device in memory and to the CPU's pictures.
 aether-ui's own suite holds the CPU consumer to its rasteriser byte for byte
 on its reference scenes.
 
+## The gallery: test results to look at
+
+    sh tests/gallery/run.sh          # writes build/gallery/index.html
+
+One self-contained HTML page of about fifty pictures, every one drawn by ae2d
+as the page is made, from the tiger's baked records: sizes from 16 pixels to
+800, turns, mirrors and shears, a tree of transforms, a zoom to 1024 times,
+clips, a layer, colours changed and redrawn by damage, a map of which item is
+under each pixel, and the CPU rasteriser beside the GPU consumer. Each picture
+lists what was checked about it and how long it took. The program exits 1 if
+a check fails, and `ci.sh` runs it.
+
+> **The 3D pictures are test code. They are not in the package.**
+> ae2d is two-dimensional: a transform is six numbers, and there is no
+> camera, no depth and no perspective anywhere under `ae2d/`. The gallery's
+> last section (a page turned in space, a floor of pages, a box, a cylinder,
+> a flag, the picture pulled apart into its layers) is made by
+> `tests/gallery/space.ae`, which takes each point of the records through a
+> camera and hands ae2d an ordinary flat scene to draw. It is there to show
+> what an engine such as Ae3D could do with these records, and nothing in
+> the package depends on it.
+
 ## A picture from somewhere else
 
 ae2d has no SVG reader and wants none. A picture made with a toolkit's loader

@@ -6,7 +6,8 @@
 # 1. ae2d stands by itself: no toolkit, no engine, nothing but Aether's own
 #    library (and, in ae2d.gl alone, the OpenGL the host has current).
 # 2. tests/test_*.ae, each linked with nothing but libaether.
-# 3. ae2d.gl on this machine's OpenGL with no window (tests/gl), held to the
+# 3. tests/gallery: the tiger drawn some fifty ways, checked, as one page.
+# 4. ae2d.gl on this machine's OpenGL with no window (tests/gl), held to the
 #    device in memory and to the CPU's pictures; SKIP where there is none.
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT" || exit 1
@@ -44,6 +45,15 @@ if aetherc --lib "$ROOT" tests/scenecode/bake.ae build/scenecode_bake.c > build/
     echo "  OK   scenecode (baked, compiled, the same picture)"
 else
     echo "  FAIL scenecode"; tail -15 build/scenecode.log build/scenecode.run 2>/dev/null | sed 's/^/       /'
+    FAIL=$((FAIL + 1))
+fi
+
+# The gallery: the tiger drawn some fifty ways, each with its checks, as one
+# HTML page (build/gallery/index.html). Its 3D section is test code.
+if gal="$(HOST_CC="$CC" sh tests/gallery/run.sh 2>&1)"; then
+    echo "  OK   $(echo "$gal" | tail -1)"
+else
+    echo "  FAIL gallery"; echo "$gal" | grep -E "FAIL|did not build|error" | head -15 | sed 's/^/       /'
     FAIL=$((FAIL + 1))
 fi
 

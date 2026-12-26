@@ -24,3 +24,6 @@
   apart from the MIT package on Paul's word (2026-12-26: "We can put select
   GPL pieces in the test base"). Never import it from `ae2d/`, never copy it
   into aether-ui or ae3d outside their own test trees, and keep its NOTICE.
+- **The gallery** (`sh tests/gallery/run.sh`) is a test and a page to show
+  people. Its 3D section is `tests/gallery/space.ae`: TEST CODE. Do not move
+  a camera, depth or perspective into `ae2d/`; the package stays 2D.

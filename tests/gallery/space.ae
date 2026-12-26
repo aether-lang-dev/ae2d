@@ -1,0 +1,425 @@
+// tests/gallery/space.ae — a flat picture seen in three dimensions.
+//
+// TEST CODE, and deliberately not in the package. ae2d is two-dimensional:
+// a transform in a scene is six numbers and can turn, scale, shear and move
+// a shape in its plane, and no more. Putting a page in a 3D world is an
+// engine's work, and Ae3D is that engine.
+//
+// What this shows is that the RECORDS are enough for an engine to do it
+// well. A baked picture is polylines and stroke widths. Here each point is
+// taken through a camera (or round a cylinder, or over a wave) and the
+// result is given back to ae2d as an ordinary flat scene, which it draws
+// with the antialiasing it always has. Nothing is rasterised first and
+// stretched after, so the edge of a shape is as sharp close up or edge-on as
+// it is face-on.
+//
+// Fills go through point by point: a straight line seen through a camera is
+// still straight, so a polyline through a camera is exact. On a curved
+// surface a long line bends, so lines are cut into short pieces first
+// (`piece`). A stroke has a width, which a camera does not keep even, so a
+// stroke is widened into its outline while still flat (a quad a segment, a
+// disc a joint: round joins) and the outline goes through as a fill.
+//
+// A point (x, y) of the picture, with (half, half) its middle:
+//
+//     u = x - half + ox,  v = y - half + oy          on the surface
+//     FLAT   P = (u, v, lift)
+//     ROLL   P = (r sin(u/r), v, r (1 - cos(u/r)))   round a cylinder of radius r
+//     WAVE   P = (u, v, amp sin(u freq + phase))     a flag
+//     Q = R P + T                                     turned, then set back from the eye
+//     screen = (cx + focal Q.x / Q.z,  cy + focal Q.y / Q.z)
+
+exports ( space_new, space_free, space_surface, space_turn, space_turn_more, space_lift, space_at, space_lens, space_offset, space_back,
+          space_point, space_scene, space_quad, space_faces_us, FLAT, ROLL, WAVE )
+
+import std.mem
+import std.math
+import std.floatarr
+import ae2d.scene
+
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+
+const FLAT: int = 0
+const ROLL: int = 1
+const WAVE: int = 2
+
+struct Space {
+    kind: int
+    half: float
+    ox: float
+    oy: float
+    p1: float
+    p2: float
+    p3: float
+    lift: float      // the surface moved along its own normal: the face of a box
+    r00: float
+    r01: float
+    r02: float
+    r10: float
+    r11: float
+    r12: float
+    r20: float
+    r21: float
+    r22: float
+    tx: float
+    ty: float
+    tz: float
+    focal: float
+    cx: float
+    cy: float
+    behind: int      // points that came out behind the eye, since space_scene began
+}
+
+// A picture `side` units square, face on, `side` * 2 from the eye, seen
+// through a lens that shows it `shown` pixels across in the middle of a
+// picture `out` pixels square.
+space_new(side: float, out: float, shown: float) -> ptr {
+    sp = malloc(sizeof(Space)) as *Space
+    sp.kind = FLAT
+    sp.half = side / 2.0
+    sp.ox = 0.0
+    sp.oy = 0.0
+    sp.p1 = 0.0
+    sp.p2 = 0.0
+    sp.p3 = 0.0
+    sp.lift = 0.0
+    sp.r00 = 1.0
+    sp.r01 = 0.0
+    sp.r02 = 0.0
+    sp.r10 = 0.0
+    sp.r11 = 1.0
+    sp.r12 = 0.0
+    sp.r20 = 0.0
+    sp.r21 = 0.0
+    sp.r22 = 1.0
+    sp.tx = 0.0
+    sp.ty = 0.0
+    sp.tz = side * 2.0
+    sp.focal = shown * 2.0
+    sp.cx = out / 2.0
+    sp.cy = out / 2.0
+    sp.behind = 0
+    return sp as ptr
+}
+
+space_free(p: ptr) { free(p) }
+
+space_surface(p: ptr, kind: int, p1: float, p2: float, p3: float) {
+    sp = p as *Space
+    sp.kind = kind
+    sp.p1 = p1
+    sp.p2 = p2
+    sp.p3 = p3
+}
+
+// Turned by `rx` degrees about the axis across, then `ry` about the upright
+// one, then `rz` in its own plane as seen.
+space_turn(p: ptr, rx: float, ry: float, rz: float) {
+    sp = p as *Space
+    k = 3.14159265358979 / 180.0
+    sx = sin(rx * k)
+    cx = cos(rx * k)
+    sy = sin(ry * k)
+    cy = cos(ry * k)
+    sz = sin(rz * k)
+    cz = cos(rz * k)
+    // R = Rz Ry Rx
+    sp.r00 = cz * cy
+    sp.r01 = cz * sy * sx - sz * cx
+    sp.r02 = cz * sy * cx + sz * sx
+    sp.r10 = sz * cy
+    sp.r11 = sz * sy * sx + cz * cx
+    sp.r12 = sz * sy * cx - cz * sx
+    sp.r20 = 0.0 - sy
+    sp.r21 = cy * sx
+    sp.r22 = cy * cx
+}
+
+// Turned again, after what it was turned by already: a box's face is turned
+// to its side of the box, and then the whole box is turned.
+space_turn_more(p: ptr, rx: float, ry: float, rz: float) {
+    sp = p as *Space
+    a00 = sp.r00
+    a01 = sp.r01
+    a02 = sp.r02
+    a10 = sp.r10
+    a11 = sp.r11
+    a12 = sp.r12
+    a20 = sp.r20
+    a21 = sp.r21
+    a22 = sp.r22
+    space_turn(p, rx, ry, rz)
+    b00 = sp.r00
+    b01 = sp.r01
+    b02 = sp.r02
+    b10 = sp.r10
+    b11 = sp.r11
+    b12 = sp.r12
+    b20 = sp.r20
+    b21 = sp.r21
+    b22 = sp.r22
+    sp.r00 = b00 * a00 + b01 * a10 + b02 * a20
+    sp.r01 = b00 * a01 + b01 * a11 + b02 * a21
+    sp.r02 = b00 * a02 + b01 * a12 + b02 * a22
+    sp.r10 = b10 * a00 + b11 * a10 + b12 * a20
+    sp.r11 = b10 * a01 + b11 * a11 + b12 * a21
+    sp.r12 = b10 * a02 + b11 * a12 + b12 * a22
+    sp.r20 = b20 * a00 + b21 * a10 + b22 * a20
+    sp.r21 = b20 * a01 + b21 * a11 + b22 * a21
+    sp.r22 = b20 * a02 + b21 * a12 + b22 * a22
+}
+
+// The surface moved `lift` along its own normal before it is turned
+// (negative: towards the eye).
+space_lift(p: ptr, lift: float) { sp = p as *Space; sp.lift = lift }
+
+space_at(p: ptr, tx: float, ty: float, tz: float) {
+    sp = p as *Space
+    sp.tx = tx
+    sp.ty = ty
+    sp.tz = tz
+}
+
+space_lens(p: ptr, focal: float, cx: float, cy: float) {
+    sp = p as *Space
+    sp.focal = focal
+    sp.cx = cx
+    sp.cy = cy
+}
+
+// The picture moved on its surface: a tile of a floor, a face of a box.
+space_offset(p: ptr, ox: float, oy: float) {
+    sp = p as *Space
+    sp.ox = ox
+    sp.oy = oy
+}
+
+// Where the picture's (x, y) is on the screen, and how far from the eye
+// (0 or less: behind it, and the screen place means nothing).
+space_point(p: ptr, x: float, y: float) -> (float, float, float) {
+    sp = p as *Space
+    u = x - sp.half + sp.ox
+    v = y - sp.half + sp.oy
+    px = u
+    pz = sp.lift
+    if sp.kind == ROLL {
+        px = sp.p1 * sin(u / sp.p1)
+        pz = sp.lift + sp.p1 * (1.0 - cos(u / sp.p1))
+    } else if sp.kind == WAVE {
+        pz = sp.lift + sp.p1 * sin(u * sp.p2 + sp.p3)
+    }
+    qx = sp.r00 * px + sp.r01 * v + sp.r02 * pz + sp.tx
+    qy = sp.r10 * px + sp.r11 * v + sp.r12 * pz + sp.ty
+    qz = sp.r20 * px + sp.r21 * v + sp.r22 * pz + sp.tz
+    if qz < 1.0 {
+        sp.behind = sp.behind + 1
+        return 0.0, 0.0, qz
+    }
+    return sp.cx + sp.focal * qx / qz, sp.cy + sp.focal * qy / qz, qz
+}
+
+// The other way, for a FLAT surface: the place in the picture that is seen
+// at the screen's (sx, sy). False where the line of sight misses the plane.
+space_back(p: ptr, sx: float, sy: float) -> (bool, float, float) {
+    sp = p as *Space
+    dx = (sx - sp.cx) / sp.focal
+    dy = (sy - sp.cy) / sp.focal
+    // the plane's own origin (the surface's (0, 0, lift)) as the eye has it
+    ox = sp.r02 * sp.lift + sp.tx
+    oy = sp.r12 * sp.lift + sp.ty
+    oz = sp.r22 * sp.lift + sp.tz
+    along = sp.r02 * dx + sp.r12 * dy + sp.r22
+    if math.abs_float(along) < 0.0000001 { return false, 0.0, 0.0 }
+    t = (sp.r02 * ox + sp.r12 * oy + sp.r22 * oz) / along
+    if t <= 0.0 { return false, 0.0, 0.0 }
+    qx = dx * t - ox
+    qy = dy * t - oy
+    qz = t - oz
+    u = sp.r00 * qx + sp.r10 * qy + sp.r20 * qz
+    v = sp.r01 * qx + sp.r11 * qy + sp.r21 * qz
+    return true, u + sp.half - sp.ox, v + sp.half - sp.oy
+}
+
+// Whether the picture's face is towards the eye (a box shows three of six).
+space_faces_us(p: ptr) -> bool {
+    sp = p as *Space
+    ax, ay, _az = space_point(p, sp.half - sp.ox - 1.0, sp.half - sp.oy - 1.0)
+    bx, by, _bz = space_point(p, sp.half - sp.ox + 1.0, sp.half - sp.oy - 1.0)
+    cx, cy, _cz = space_point(p, sp.half - sp.ox - 1.0, sp.half - sp.oy + 1.0)
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) > 0.0
+}
+
+// The line to (x, y) from (lx, ly), in pieces no longer than `piece`
+// (0: whole), each end through the space and into dst's open path.
+_edge(p: ptr, dst: ptr, lx: float, ly: float, x: float, y: float, piece: float) {
+    n = 1
+    if piece > 0.0 {
+        dx = x - lx
+        dy = y - ly
+        n = (math.sqrt(dx * dx + dy * dy) / piece) as int + 1
+    }
+    for (k = 1; k <= n; k++) {
+        t = (k * 1.0) / (n * 1.0)
+        sx, sy, _d = space_point(p, lx + (x - lx) * t, ly + (y - ly) * t)
+        scene.scene_path_line(dst, sx, sy)
+    }
+}
+
+// A closed shape of `n` points at `at` in `f` (x, y pairs), through `w`
+// (the transform the shape was drawn in) and then the space.
+_poly(p: ptr, dst: ptr, f: ptr, at: int, n: int, w: ptr, piece: float) {
+    if n < 2 { return }
+    fx = 0.0
+    fy = 0.0
+    lx = 0.0
+    ly = 0.0
+    for (i = 0; i < n; i++) {
+        x0 = floatarr.get_unchecked(f, at + i * 2)
+        y0 = floatarr.get_unchecked(f, at + i * 2 + 1)
+        x = floatarr.get_unchecked(w, 0) * x0 + floatarr.get_unchecked(w, 2) * y0 + floatarr.get_unchecked(w, 4)
+        y = floatarr.get_unchecked(w, 1) * x0 + floatarr.get_unchecked(w, 3) * y0 + floatarr.get_unchecked(w, 5)
+        if i == 0 {
+            sx, sy, _d = space_point(p, x, y)
+            scene.scene_path_move(dst, sx, sy)
+            fx = x
+            fy = y
+        } else {
+            _edge(p, dst, lx, ly, x, y, piece)
+        }
+        lx = x
+        ly = y
+    }
+    if piece > 0.0 { _edge(p, dst, lx, ly, fx, fy, piece) }
+    scene.scene_path_close(dst)
+}
+
+// Four corners, already in the picture's own units.
+_four(p: ptr, dst: ptr, x1: float, y1: float, x2: float, y2: float, x3: float, y3: float, x4: float, y4: float, piece: float) {
+    sx, sy, _d = space_point(p, x1, y1)
+    scene.scene_path_move(dst, sx, sy)
+    _edge(p, dst, x1, y1, x2, y2, piece)
+    _edge(p, dst, x2, y2, x3, y3, piece)
+    _edge(p, dst, x3, y3, x4, y4, piece)
+    if piece > 0.0 { _edge(p, dst, x4, y4, x1, y1, piece) }
+    scene.scene_path_close(dst)
+}
+
+// A disc as twelve sides, wound as _four's quads are.
+_round(p: ptr, dst: ptr, x: float, y: float, r: float) {
+    for (k = 0; k < 12; k++) {
+        a = 0.0 - (k * 1.0) * 0.5235987755983
+        sx, sy, _d = space_point(p, x + r * cos(a), y + r * sin(a))
+        if k == 0 { scene.scene_path_move(dst, sx, sy) } else { scene.scene_path_line(dst, sx, sy) }
+    }
+    scene.scene_path_close(dst)
+}
+
+// The stroke `width` wide of `n` points, as shapes: a quad a segment, a
+// disc at each joint, and at each open end too when the cap is round.
+_stroke(p: ptr, dst: ptr, f: ptr, at: int, n: int, closed: int, w: ptr, width: float, cap: int, piece: float) {
+    hw = width / 2.0
+    if hw <= 0.0 || n < 1 { return }
+    segs = n - 1
+    if closed == 1 { segs = n }
+    for (i = 0; i < n; i++) {
+        x0 = floatarr.get_unchecked(f, at + i * 2)
+        y0 = floatarr.get_unchecked(f, at + i * 2 + 1)
+        x1 = floatarr.get_unchecked(w, 0) * x0 + floatarr.get_unchecked(w, 2) * y0 + floatarr.get_unchecked(w, 4)
+        y1 = floatarr.get_unchecked(w, 1) * x0 + floatarr.get_unchecked(w, 3) * y0 + floatarr.get_unchecked(w, 5)
+        ends = closed == 0 && (i == 0 || i == n - 1)
+        if !ends || cap == 1 { _round(p, dst, x1, y1, hw) }
+        if i >= segs { continue }
+        j = (i + 1) % n
+        x0 = floatarr.get_unchecked(f, at + j * 2)
+        y0 = floatarr.get_unchecked(f, at + j * 2 + 1)
+        x2 = floatarr.get_unchecked(w, 0) * x0 + floatarr.get_unchecked(w, 2) * y0 + floatarr.get_unchecked(w, 4)
+        y2 = floatarr.get_unchecked(w, 1) * x0 + floatarr.get_unchecked(w, 3) * y0 + floatarr.get_unchecked(w, 5)
+        dx = x2 - x1
+        dy = y2 - y1
+        len = math.sqrt(dx * dx + dy * dy)
+        if len < 0.00001 { continue }
+        nx = (0.0 - dy) / len * hw
+        ny = dx / len * hw
+        _four(p, dst, x1 + nx, y1 + ny, x2 + nx, y2 + ny, x2 - nx, y2 - ny, x1 - nx, y1 - ny, piece)
+    }
+}
+
+// A four-cornered patch of the surface in one colour: the ground a picture
+// stands on, or shade laid over it. Corners in the picture's own units.
+space_quad(p: ptr, dst: ptr, x1: float, y1: float, x2: float, y2: float, paint: int, piece: float) -> int {
+    scene.scene_path_begin(dst)
+    _four(p, dst, x1, y1, x2, y1, x2, y2, x1, y2, piece)
+    g = scene.scene_path_end(dst)
+    if g < 0 { return -1 }
+    return scene.scene_fill(dst, g, paint, 0)
+}
+
+// Every fill and stroke of `src` (settled), through the space, appended to
+// `dst` as fills in the same order and the same colours, each colour
+// multiplied by `light` (1: as it is). With `apart` not 0 each item is
+// lifted `apart` nearer the eye than the item painted before it: the
+// picture pulled out into the stack of layers it was painted as. Returns how many items could not be
+// carried: gradients' are painted in their first colour and counted, and
+// anything that is not a path is left out and counted.
+space_scene(p: ptr, src: ptr, dst: ptr, piece: float, light: float, apart: float) -> int {
+    sp = p as *Space
+    sp.behind = 0
+    base = sp.lift
+    f = scene.scene_floats(src)
+    n = scene.scene_count(src)
+    lost = 0
+    np = scene.scene_paint_count(src)
+    paints = malloc((np + 1) * 4)
+    for (i = 0; i < np; i++) {
+        o = scene.scene_paint_at(src, i)
+        mem.set_int_unchecked(paints, i * 4, scene.scene_paint_solid(dst,
+            floatarr.get_unchecked(f, o + 3) * light, floatarr.get_unchecked(f, o + 4) * light,
+            floatarr.get_unchecked(f, o + 5) * light, floatarr.get_unchecked(f, o + 6)))
+    }
+    w, _e = floatarr.new(6)
+    for (i = 0; i < n; i++) {
+        kind = scene.scene_kind(src, i)
+        if kind == scene.GONE { continue }
+        if kind != scene.FILL && kind != scene.STROKE { lost = lost + 1; continue }
+        flags = scene.scene_flags(src, i)
+        if (flags & scene.F_HIDDEN) != 0 { continue }
+        sp.lift = base - apart * (i - n / 2)
+        paint = scene.scene_item_paint(src, i)
+        if (floatarr.get_unchecked(f, scene.scene_paint_at(src, paint)) as int) != 0 { lost = lost + 1 }
+        a, b, c, d, e, g2 = scene.scene_world(src, scene.scene_item_xf(src, i))
+        floatarr.set_unchecked(w, 0, a)
+        floatarr.set_unchecked(w, 1, b)
+        floatarr.set_unchecked(w, 2, c)
+        floatarr.set_unchecked(w, 3, d)
+        floatarr.set_unchecked(w, 4, e)
+        floatarr.set_unchecked(w, 5, g2)
+        g = scene.scene_item_geom(src, i)
+        nsubs = floatarr.get_unchecked(f, g + 6) as int
+        at = floatarr.get_unchecked(f, g + 7) as int
+        scene.scene_path_begin(dst)
+        for (k = 0; k < nsubs; k++) {
+            start = floatarr.get_unchecked(f, g + 8 + k * 3) as int
+            count = floatarr.get_unchecked(f, g + 9 + k * 3) as int
+            closed = floatarr.get_unchecked(f, g + 10 + k * 3) as int
+            if kind == scene.FILL {
+                _poly(p, dst, f, at + start * 2, count, w, piece)
+            } else {
+                aux = scene.scene_item_aux(src, i)
+                grow = math.sqrt(math.abs_float(a * d - b * c))
+                _stroke(p, dst, f, at + start * 2, count, closed, w, floatarr.get_unchecked(f, aux) * grow, (flags >> scene.CAP_SHIFT) & 3, piece)
+            }
+        }
+        made = scene.scene_path_end(dst)
+        if made < 0 { continue }
+        rule = 0
+        if kind == scene.FILL && (flags & scene.F_EVENODD) != 0 { rule = 1 }
+        _it = scene.scene_fill(dst, made, mem.get_int_unchecked(paints, paint * 4), rule)
+    }
+    sp.lift = base
+    floatarr.floatarr_free(w)
+    free(paints)
+    return lost + sp.behind
+}

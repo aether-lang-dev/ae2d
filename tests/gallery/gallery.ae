@@ -1,0 +1,787 @@
+// tests/gallery/gallery.ae — ae2d's test results as one page to look at.
+//
+//   sh tests/gallery/run.sh          writes build/gallery/index.html
+//
+// Every picture on the page is drawn here, now, by ae2d's CPU rasteriser
+// (and one by its GPU consumer), from the tiger of tests/gpl as baked
+// records. Each has what was checked about it and how long it took. The
+// program exits 1 if any check fails, so the page is also a test.
+//
+// The sections up to "In three dimensions" use the package as it is: its
+// transforms are two-dimensional. That last section is TEST CODE
+// (tests/gallery/space.ae), not the package: it takes the records' points
+// through a camera and gives ae2d the flat result, to show what an engine
+// with these records could do.
+
+import std.mem
+import std.math
+import std.string
+import std.strbuilder
+import std.fs
+import std.time
+import std.encoding
+import std.floatarr
+import std.os (os_getenv)
+import ae2d.scene
+import ae2d.draw
+import ae2d.gpu
+import ae2d.gpusoft
+import tests.gpl.tiger
+import tests.gallery.png
+import tests.gallery.space
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+
+// The tiger's eye, in the units it was baked in (800 square).
+const EYE_X = 452.0
+const EYE_Y = 410.0
+const SIDE = 800.0
+
+struct Book {
+    sb: ptr          // the page's sections
+    notes: ptr       // the checks of the picture being made
+    times: ptr       // the table of timings
+    shots: int
+    checks: int
+    failed: int
+    bytes: int
+}
+
+now() -> long { return time.now_ms() }
+
+check(b: *Book, name: string, ok: bool) {
+    b.checks = b.checks + 1
+    if ok {
+        _a = strbuilder.append(b.notes, "<li class=\"ok\">${name}</li>")
+        println("  ok   ${name}")
+    } else {
+        b.failed = b.failed + 1
+        _f = strbuilder.append(b.notes, "<li class=\"bad\">FAILED: ${name}</li>")
+        println("  FAIL ${name}")
+    }
+}
+
+section(b: *Book, id: string, title: string, lead: string) {
+    if b.shots > 0 { _c = strbuilder.append(b.sb, "</div></section>\n") }
+    _s = strbuilder.append(b.sb, "<section id=\"${id}\"><h2>${title}</h2><p class=\"lead\">${lead}</p><div class=\"grid\">\n")
+    println("== ${title}")
+}
+
+// A picture on the page: `px` is ae2d's pixels, `shown` how wide the page
+// shows it (0: as it is), `ms` how long it took (-1: not timed).
+shot(b: *Book, px: ptr, w: int, h: int, ground: int, shown: int, title: string, note: string, ms: long) {
+    file = png.png_of(px, w, h, ground)
+    b.bytes = b.bytes + string.length(file)
+    b.shots = b.shots + 1
+    style = ""
+    if shown > 0 { style = " style=\"width:${shown}px\"" }
+    crisp = ""
+    if shown > w { crisp = " class=\"crisp\"" }
+    _a = strbuilder.append(b.sb, "<figure><img${crisp}${style} width=\"${w}\" height=\"${h}\" alt=\"${title}\" src=\"data:image/png;base64,")
+    _b = strbuilder.append(b.sb, encoding.base64_encode_padded(string.bytes(file)))
+    took = ""
+    if ms >= 0 {
+        took = "<span class=\"ms\">${ms} ms</span>"
+        _t = strbuilder.append(b.times, "<tr><td>${title}</td><td>${w} &times; ${h}</td><td class=\"n\">${ms}</td></tr>\n")
+    }
+    _c = strbuilder.append(b.sb, "\"><figcaption><h3>${title} ${took}</h3><p>${note}</p><ul>")
+    _d = strbuilder.append(b.sb, strbuilder.finish(b.notes))
+    _e = strbuilder.append(b.sb, "</ul></figcaption></figure>\n")
+    b.notes = strbuilder.new(1024)
+}
+
+// The tiger in a picture w by h under the transform (a b c d e f).
+tiger_in(w: int, h: int, a: float, bb: float, c: float, d: float, e: float, f: float) -> ptr {
+    s = scene.scene_new(w, h, 1.0)
+    x = scene.scene_xf(s, 0, a, bb, c, d, e, f)
+    tiger.tiger(s, x)
+    scene.scene_settle(s)
+    return s
+}
+
+// The same, the tiger's middle kept in the picture's middle.
+tiger_about(w: int, a: float, bb: float, c: float, d: float) -> ptr {
+    m = SIDE / 2.0
+    return tiger_in(w, w, a, bb, c, d, w / 2.0 - (a * m + c * m), w / 2.0 - (bb * m + d * m))
+}
+
+// Drawn whole: the drawer (the caller frees it) and how long it took.
+paint(s: ptr, w: int, h: int) -> (ptr, long) {
+    d = draw.draw_new(w, h)
+    long t0 = now()
+    draw.draw_scene(d, s)
+    long t1 = now()
+    return d, t1 - t0
+}
+
+// How far apart two pictures are: the worst channel, how many channels are
+// more than `near` apart.
+apart(pa: ptr, pb: ptr, n: int, near: int) -> (int, int) {
+    worst = 0
+    far = 0
+    for (i = 0; i < n; i++) {
+        dl = mem.get_byte_unchecked(pa, i) - mem.get_byte_unchecked(pb, i)
+        if dl < 0 { dl = 0 - dl }
+        if dl > worst { worst = dl }
+        if dl > near { far = far + 1 }
+    }
+    return worst, far
+}
+
+// How much of a picture is covered, in tenths of a percent: its alpha
+// added up, so a half-covered pixel counts as half.
+inked(px: ptr, n: int) -> int {
+    k = 0.0
+    for (i = 0; i < n; i++) { k = k + mem.get_byte_unchecked(px, i * 4 + 3) }
+    return (k * 1000.0 / (n * 255.0)) as int
+}
+
+// The outline of a rectangle written straight onto pixels.
+frame(px: ptr, w: int, h: int, x0: int, y0: int, x1: int, y1: int, r: int, g: int, bl: int) {
+    for (y = y0; y < y1; y++) {
+        for (x = x0; x < x1; x++) {
+            edge = x < x0 + 2 || x >= x1 - 2 || y < y0 + 2 || y >= y1 - 2
+            if edge && x >= 0 && y >= 0 && x < w && y < h {
+                i = (y * w + x) * 4
+                mem.set_byte_unchecked(px, i, r)
+                mem.set_byte_unchecked(px, i + 1, g)
+                mem.set_byte_unchecked(px, i + 2, bl)
+                mem.set_byte_unchecked(px, i + 3, 255)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- as baked
+
+as_baked(b: *Book) -> int {
+    section(b, "baked", "The tiger, as baked", "The Ghostscript tiger (GPL test data, tests/gpl) is here as Aether source: 305 records of flattened paths, written by ae2d.scenecode from the SVG. The program that drew this page imports ae2d and Aether's standard library, and no SVG reader.")
+    s = tiger_in(800, 800, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    d, ms = paint(s, 800, 800)
+    fills, lines, rows, looked = draw.draw_work(d)
+    share = inked(draw.draw_pixels(d), 800 * 800)
+    check(b, "nothing was left out of the bake (${tiger.tiger_left_out()} items)", tiger.tiger_left_out() == 0)
+    check(b, "every item drawn as asked (${draw.draw_skipped(d)} skipped)", draw.draw_skipped(d) == 0)
+    check(b, "ink on ${share / 10}.${share % 10}% of the picture, none in the corners", share > 250 && share < 700 && mem.get_byte_unchecked(draw.draw_pixels(d), 3) == 0)
+    shot(b, draw.draw_pixels(d), 800, 800, 0xffffff, 0, "800 &times; 800, one unit a pixel", "${scene.scene_count(s)} items, ${scene.scene_bytes(s)} bytes of scene. ${fills} shapes filled from ${lines} lines.", ms)
+    draw.draw_free(d)
+    scene.scene_free(s)
+    return share
+}
+
+// ------------------------------------------------------------------- sizes
+
+sizes(b: *Book, share: int) {
+    section(b, "sizes", "Sizes", "One set of records at any size: the transform is a scale, and coverage is worked out for the pixels there are. Shown at their own size.")
+    for (k = 0; k < 6; k++) {
+        w = 16 << k
+        z = w / SIDE
+        s = tiger_in(w, w, z, 0.0, 0.0, z, 0.0, 0.0)
+        d, ms = paint(s, w, w)
+        got = inked(draw.draw_pixels(d), w * w)
+        off = got - share
+        if off < 0 { off = 0 - off }
+        // a small picture has fewer pixels to average its thin strokes over
+        allowed = 15 + 160 / w
+        check(b, "the same share of the picture is covered (${got / 10}.${got % 10}% against ${share / 10}.${share % 10}%)", off <= allowed)
+        shot(b, draw.draw_pixels(d), w, w, 0xffffff, 0, "${w} &times; ${w}", "Scale ${w} / 800.", ms)
+        draw.draw_free(d)
+        scene.scene_free(s)
+    }
+}
+
+// -------------------------------------------------------------- transforms
+
+turned(deg: float, z: float, w: int) -> ptr {
+    k = deg * 3.14159265358979 / 180.0
+    return tiger_about(w, z * cos(k), z * sin(k), 0.0 - z * sin(k), z * cos(k))
+}
+
+transforms(b: *Book) {
+    section(b, "transforms", "Transforms in the plane", "This is the package itself. A transform is six numbers (a b c d e f) and transforms nest: a shape is drawn in its own, inside its parent's. Turning, scaling, mirroring and shearing are all that six numbers can say, and all of them are exact: the points are transformed and coverage is worked out afterwards, so nothing is resampled.")
+    w = 400
+    z = w / SIDE
+
+    flat = tiger_about(w, z, 0.0, 0.0, z)
+    df, msf = paint(flat, w, w)
+    pf = draw.draw_pixels(df)
+    shot(b, pf, w, w, 0xffffff, 0, "As it is", "a = d = 0.5.", msf)
+
+    s = turned(30.0, z, w)
+    d, ms = paint(s, w, w)
+    check(b, "every item drawn (${draw.draw_skipped(d)} skipped)", draw.draw_skipped(d) == 0)
+    shot(b, draw.draw_pixels(d), w, w, 0xffffff, 0, "Turned 30&deg;", "About its middle.", ms)
+    draw.draw_free(d)
+    scene.scene_free(s)
+
+    // A quarter turn is the same picture with its pixels moved.
+    s = turned(90.0, z, w)
+    d, ms = paint(s, w, w)
+    pq = draw.draw_pixels(d)
+    worst = 0
+    far = 0
+    for (y = 0; y < w; y++) {
+        for (x = 0; x < w; x++) {
+            for (c = 0; c < 4; c++) {
+                dl = mem.get_byte_unchecked(pq, (x * w + (w - 1 - y)) * 4 + c) - mem.get_byte_unchecked(pf, (y * w + x) * 4 + c)
+                if dl < 0 { dl = 0 - dl }
+                if dl > worst { worst = dl }
+                if dl > 2 { far = far + 1 }
+            }
+        }
+    }
+    check(b, "a quarter turn is the upright picture with its pixels moved: the worst channel ${worst} of 255 off, ${far} more than 2", far == 0)
+    shot(b, pq, w, w, 0xffffff, 0, "Turned 90&deg;", "Held against the upright picture, pixel for pixel.", ms)
+    draw.draw_free(d)
+    scene.scene_free(s)
+
+    // Mirrored, and mirrored back by a parent.
+    s = tiger_about(w, 0.0 - z, 0.0, 0.0, z)
+    d, ms = paint(s, w, w)
+    pm = draw.draw_pixels(d)
+    worst = 0
+    far = 0
+    for (y = 0; y < w; y++) {
+        for (x = 0; x < w; x++) {
+            for (c = 0; c < 4; c++) {
+                dl = mem.get_byte_unchecked(pm, (y * w + (w - 1 - x)) * 4 + c) - mem.get_byte_unchecked(pf, (y * w + x) * 4 + c)
+                if dl < 0 { dl = 0 - dl }
+                if dl > worst { worst = dl }
+                if dl > 2 { far = far + 1 }
+            }
+        }
+    }
+    check(b, "mirrored is the picture with its columns in the other order: the worst channel ${worst} off, ${far} more than 2", far == 0)
+    shot(b, pm, w, w, 0xffffff, 0, "Mirrored", "a = -0.5: a negative scale across.", ms)
+    draw.draw_free(d)
+    scene.scene_free(s)
+
+    s = tiger_about(w, z, 0.0, 0.0 - z * 0.6, z)
+    d, ms = paint(s, w, w)
+    check(b, "every item drawn (${draw.draw_skipped(d)} skipped)", draw.draw_skipped(d) == 0)
+    shot(b, draw.draw_pixels(d), w, w, 0xffffff, 0, "Sheared across", "c = -0.3: each row moved by how far up it is.", ms)
+    draw.draw_free(d)
+    scene.scene_free(s)
+
+    s = tiger_about(w, z, z * 0.5, 0.0, z)
+    d, ms = paint(s, w, w)
+    check(b, "every item drawn (${draw.draw_skipped(d)} skipped)", draw.draw_skipped(d) == 0)
+    shot(b, draw.draw_pixels(d), w, w, 0xffffff, 0, "Sheared down", "b = 0.25: each column moved by how far along it is.", ms)
+    draw.draw_free(d)
+    scene.scene_free(s)
+
+    s = tiger_about(w, z * 1.7, 0.0, 0.0, z * 0.45)
+    d, ms = paint(s, w, w)
+    check(b, "every item drawn (${draw.draw_skipped(d)} skipped)", draw.draw_skipped(d) == 0)
+    shot(b, draw.draw_pixels(d), w, w, 0xffffff, 0, "Wide and short", "a = 0.85, d = 0.225. A stroke is widened before it is transformed, so its width stretches with the picture.", ms)
+    draw.draw_free(d)
+    scene.scene_free(s)
+
+    k = 0.6
+    s = tiger_about(w, z * 1.2 * cos(k), z * 0.7 * sin(k), 0.0 - z * 1.2 * sin(k) - z * 0.4, z * 0.7 * cos(k))
+    d, ms = paint(s, w, w)
+    check(b, "every item drawn (${draw.draw_skipped(d)} skipped)", draw.draw_skipped(d) == 0)
+    shot(b, draw.draw_pixels(d), w, w, 0xffffff, 0, "All of it at once", "Turned, sheared and scaled unevenly in one transform.", ms)
+    draw.draw_free(d)
+    scene.scene_free(s)
+
+    // A tree of transforms: each tiger inside the one before.
+    s = scene.scene_new(w, w, 1.0)
+    x = scene.scene_xf(s, 0, z, 0.0, 0.0, z, 0.0, 0.0)
+    for (i = 0; i < 5; i++) {
+        tiger.tiger(s, x)
+        // about the picture's middle: turned 28 degrees and 0.62 the size
+        ca = 0.62 * cos(0.49)
+        sa = 0.62 * sin(0.49)
+        x = scene.scene_xf(s, x, ca, sa, 0.0 - sa, ca, 400.0 - (ca * 400.0 - sa * 400.0) + 150.0, 400.0 - (sa * 400.0 + ca * 400.0) + 110.0)
+    }
+    scene.scene_settle(s)
+    d, ms = paint(s, w, w)
+    check(b, "five tigers, each in the transform of the one before: ${scene.scene_count(s)} items, ${draw.draw_skipped(d)} skipped", draw.draw_skipped(d) == 0 && scene.scene_count(s) == 5 * 305)
+    shot(b, draw.draw_pixels(d), w, w, 0xffffff, 0, "A tree of transforms", "Each tiger is a child of the one before: turned 28&deg;, 0.62 the size, moved. Five deep.", ms)
+    draw.draw_free(d)
+    scene.scene_free(s)
+
+    draw.draw_free(df)
+    scene.scene_free(flat)
+}
+
+// -------------------------------------------------------------------- zoom
+
+zoom(b: *Book) {
+    section(b, "zoom", "Zooming in, to 1024 times", "The eye, four times closer at each step. The box on each picture is what the next one shows. Two things to see. The edges stay sharp, because the shapes are drawn again at each scale and never enlarged. And from about 16 times the curves show as straight pieces: the tiger was baked for 800 pixels, and a bake flattens curves for the size it is given. To go closer, bake larger.")
+    w = 400
+    for (k = 0; k < 6; k++) {
+        times = 1 << (k * 2)
+        z = (w / SIDE) * times
+        s = scene.scene_new(w, w, 1.0)
+        x = scene.scene_xf(s, 0, z, 0.0, 0.0, z, w / 2.0 - EYE_X * z, w / 2.0 - EYE_Y * z)
+        tiger.tiger(s, x)
+        scene.scene_settle(s)
+        d, ms = paint(s, w, w)
+        px = draw.draw_pixels(d)
+        fills, lines, rows, looked = draw.draw_work(d)
+        got = inked(px, w * w)
+        check(b, "every item drawn as asked (${draw.draw_skipped(d)} skipped), ink on ${got / 10}% of the picture", draw.draw_skipped(d) == 0 && got > 0)
+        if k < 5 { frame(px, w, w, w / 2 - w / 8, w / 2 - w / 8, w / 2 + w / 8, w / 2 + w / 8, 255, 0, 160) }
+        far_x = (EYE_X * z) as long
+        shot(b, px, w, w, 0xffffff, 0, "${times} &times;", "One unit is ${times / 2}.${(times % 2) * 5} pixels; the tiger is ${(SIDE * z) as long} pixels across and its corner is ${far_x} pixels off the picture. ${fills} shapes reached the picture.", ms)
+        draw.draw_free(d)
+        scene.scene_free(s)
+    }
+}
+
+// ---------------------------------------------------- clips, layers, paints
+
+ring_path(s: ptr, cx: float, cy: float, r: float, n: int, step: int) -> int {
+    scene.scene_path_begin(s)
+    for (i = 0; i < n; i++) {
+        a = (i * step) * 6.28318530717959 / n - 1.5707963267949
+        if i == 0 { scene.scene_path_move(s, cx + r * cos(a), cy + r * sin(a)) } else { scene.scene_path_line(s, cx + r * cos(a), cy + r * sin(a)) }
+    }
+    scene.scene_path_close(s)
+    return scene.scene_path_end(s)
+}
+
+clips(b: *Book) {
+    section(b, "clips", "Clips, layers and colours", "A clip is a path like any other, in a transform like any other. A layer is drawn apart and blended in as one thing. A colour is a record that can be changed, and the scene says which rectangles that touches.")
+    w = 400
+    z = w / SIDE
+
+    s = scene.scene_new(w, w, 1.0)
+    x = scene.scene_xf(s, 0, z, 0.0, 0.0, z, 0.0, 0.0)
+    scene.scene_use_xf(s, x)
+    cl = scene.scene_clip(s, scene.scene_current_clip(s), ring_path(s, 400.0, 360.0, 300.0, 96, 1), 0)
+    scene.scene_use_clip(s, cl)
+    tiger.tiger(s, x)
+    scene.scene_settle(s)
+    d, ms = paint(s, w, w)
+    px = draw.draw_pixels(d)
+    check(b, "nothing is drawn outside the clip, and the tiger inside it", mem.get_byte_unchecked(px, (12 * w + 200) * 4 + 3) == 0 && mem.get_byte_unchecked(px, (180 * w + 200) * 4 + 3) == 255)
+    shot(b, px, w, w, png.CHECKS, 0, "Clipped to a disc", "The chequers are where nothing was drawn.", ms)
+    draw.draw_free(d)
+    scene.scene_free(s)
+
+    s = scene.scene_new(w, w, 1.0)
+    x = scene.scene_xf(s, 0, z, 0.0, 0.0, z, 0.0, 0.0)
+    scene.scene_use_xf(s, x)
+    cl = scene.scene_clip(s, scene.scene_current_clip(s), ring_path(s, 400.0, 400.0, 390.0, 5, 2), 1)
+    scene.scene_use_clip(s, cl)
+    tiger.tiger(s, x)
+    scene.scene_settle(s)
+    d, ms = paint(s, w, w)
+    px = draw.draw_pixels(d)
+    check(b, "the even-odd rule leaves the star's middle out", mem.get_byte_unchecked(px, (200 * w + 200) * 4 + 3) == 0 && draw.draw_skipped(d) == 0)
+    shot(b, px, w, w, png.CHECKS, 0, "Clipped to a star, even-odd", "A five-pointed star drawn as one crossing line: the even-odd rule counts its middle as outside.", ms)
+    draw.draw_free(d)
+    scene.scene_free(s)
+
+    s = scene.scene_new(w, w, 1.0)
+    x = scene.scene_xf(s, 0, z, 0.0, 0.0, z, 0.0, 0.0)
+    _lb = scene.scene_layer_begin(s)
+    tiger.tiger(s, x)
+    _le = scene.scene_layer_end(s, 0.45)
+    scene.scene_settle(s)
+    d, ms = paint(s, w, w)
+    px = draw.draw_pixels(d)
+    al = mem.get_byte_unchecked(px, (150 * w + 200) * 4 + 3)
+    check(b, "the layer is 45% there where the tiger is solid (alpha ${al} of 255)", al >= 113 && al <= 116 && draw.draw_skipped(d) == 0)
+    shot(b, px, w, w, png.CHECKS, 0, "A layer at 45%", "The whole tiger drawn apart, then blended in once. Drawn shape by shape at 45% it would show its insides: every stroke through every fill.", ms)
+    draw.draw_free(d)
+    scene.scene_free(s)
+
+    // Colours changed: every orange and yellow of the coat made blue.
+    s = tiger_in(w, w, z, 0.0, 0.0, z, 0.0, 0.0)
+    d, ms0 = paint(s, w, w)
+    scene.scene_damage_clear(s)
+    f = scene.scene_floats(s)
+    changed = 0
+    for (i = 0; i < scene.scene_paint_count(s); i++) {
+        o = scene.scene_paint_at(s, i)
+        r = floatarr.get_unchecked(f, o + 3)
+        g = floatarr.get_unchecked(f, o + 4)
+        bl = floatarr.get_unchecked(f, o + 5)
+        if r > g + 30.0 && g > bl + 20.0 {
+            scene.scene_paint_set_solid(s, i, bl, g, r, floatarr.get_unchecked(f, o + 6))
+            changed = changed + 1
+        }
+    }
+    long t0 = now()
+    kind = draw.draw_damage(d, s)
+    long t1 = now()
+    scene.scene_damage_clear(s)
+    d2, _ms2 = paint(s, w, w)
+    worst, far = apart(draw.draw_pixels(d), draw.draw_pixels(d2), w * w * 4, 0)
+    check(b, "${changed} colours changed and drawn by damage are the bytes of the picture drawn whole (${far} differ)", far == 0 && kind != draw.NONE && changed > 0)
+    shot(b, draw.draw_pixels(d), w, w, 0xffffff, 0, "Colours changed", "Each warm colour's red and blue exchanged: ${changed} records rewritten, no geometry touched, and the picture redrawn from the scene's own damage.", t1 - t0)
+    draw.draw_free(d)
+    draw.draw_free(d2)
+    scene.scene_free(s)
+}
+
+// ---------------------------------------------------------- asking a scene
+
+asking(b: *Book) {
+    section(b, "asking", "A scene can be asked", "Records are not only drawn. A scene says which item is under a point, and which parts of the picture a change touched.")
+    w = 400
+    z = w / SIDE
+    s = tiger_in(w, w, z, 0.0, 0.0, z, 0.0, 0.0)
+    d, _ms = paint(s, w, w)
+    px = draw.draw_pixels(d)
+
+    // Every pixel asked which item it is on, and coloured by the answer.
+    map = malloc(w * w * 4)
+    long t0 = now()
+    wrong = 0
+    found = 0
+    for (y = 0; y < w; y++) {
+        for (x = 0; x < w; x++) {
+            it = scene.scene_at(s, x, y)
+            i = (y * w + x) * 4
+            a = mem.get_byte_unchecked(px, i + 3)
+            if it < 0 {
+                mem.set_int_unchecked(map, i, 0)
+                // a pixel nothing is at has, at most, the faint edge of a shape on it
+                if a > 200 { wrong = wrong + 1 }
+            } else {
+                found = found + 1
+                mem.set_byte_unchecked(map, i, (it * 97 + 60) % 256)
+                mem.set_byte_unchecked(map, i + 1, (it * 57 + 110) % 256)
+                mem.set_byte_unchecked(map, i + 2, (it * 151 + 30) % 256)
+                mem.set_byte_unchecked(map, i + 3, 255)
+                if a == 0 { wrong = wrong + 1 }
+            }
+        }
+    }
+    long t1 = now()
+    eye = scene.scene_at(s, (EYE_X * z) as int, (EYE_Y * z) as int)
+    check(b, "what is found agrees with what is drawn: ${wrong} of ${w * w} pixels do not (an item found where nothing is drawn, or none where the picture is solid)", wrong * 1000 < w * w)
+    check(b, "the item under the eye is item ${eye} of ${scene.scene_count(s)}", eye >= 0)
+    shot(b, map, w, w, 0xffffff, 0, "Which item is here?", "scene_at for each of ${w * w} pixels, each item its own colour. ${found} pixels are on an item. This is how a click finds what it hit.", t1 - t0)
+
+    // One colour changed: the rectangles the scene says to draw again.
+    scene.scene_damage_clear(s)
+    scene.scene_paint_set_solid(s, scene.scene_item_paint(s, eye), 255.0, 40.0, 200.0, 1.0)
+    scene.scene_settle(s)
+    nd = scene.scene_damage_count(s)
+    long t2 = now()
+    kind = draw.draw_damage(d, s)
+    long t3 = now()
+    d2, _m2 = paint(s, w, w)
+    worst, far = apart(px, draw.draw_pixels(d2), w * w * 4, 0)
+    area = 0
+    for (k = 0; k < nd; k++) {
+        x0, y0, x1, y1 = scene.scene_damage_rect(s, k)
+        area = area + (x1 - x0) * (y1 - y0)
+        frame(px, w, w, x0, y0, x1, y1, 255, 0, 160)
+    }
+    check(b, "drawn by its damage it is the picture drawn whole (${far} bytes differ)", far == 0 && kind == draw.PART)
+    check(b, "${nd} rectangles, ${area * 100 / (w * w)}% of the picture", nd > 0 && area < w * w)
+    shot(b, px, w, w, 0xffffff, 0, "What did that change?", "The colour under the eye made pink. The boxes are the scene's damage: all that was drawn again.", t3 - t2)
+    scene.scene_damage_clear(s)
+    free(map)
+    draw.draw_free(d)
+    draw.draw_free(d2)
+    scene.scene_free(s)
+}
+
+// ----------------------------------------------------------- two consumers
+
+consumers(b: *Book) {
+    section(b, "consumers", "Two ways to draw the same records", "The CPU rasteriser draws a scene itself. The GPU consumer turns the same scene into instances and coverage tiles for a device with nine operations; here the device is the one in memory, so this runs anywhere. They are held to each other.")
+    w = 400
+    z = w / SIDE
+    s = tiger_in(w, w, z, 0.0, 0.0, z, 0.0, 0.0)
+    d, ms = paint(s, w, w)
+    cp = draw.draw_pixels(d)
+    shot(b, cp, w, w, 0xffffff, 0, "The CPU rasteriser", "ae2d.draw.", ms)
+
+    g = gpu.gpu_new(w, w)
+    sd = gpusoft.soft_attach(g)
+    long t0 = now()
+    gpu.gpu_scene(g, s)
+    long t1 = now()
+    gp = gpusoft.soft_pixels(sd)
+    worst, far = apart(gp, cp, w * w * 4, 2)
+    check(b, "against the CPU's picture the worst channel is ${worst} of 255 off, ${far} more than 2", far == 0)
+    check(b, "${gpu.gpu_tiles_made(g)} tiles made, ${gpu.gpu_skipped(g)} items skipped", gpu.gpu_skipped(g) == 0)
+    shot(b, gp, w, w, 0xffffff, 0, "The GPU consumer", "ae2d.gpu on the device in memory (ae2d.gpusoft): ${gpu.gpu_draws(g)} draws.", t1 - t0)
+
+    dif = malloc(w * w * 4)
+    for (i = 0; i < w * w; i++) {
+        for (c = 0; c < 3; c++) {
+            dl = mem.get_byte_unchecked(gp, i * 4 + c) - mem.get_byte_unchecked(cp, i * 4 + c)
+            if dl < 0 { dl = 0 - dl }
+            v = dl * 100
+            if v > 255 { v = 255 }
+            mem.set_byte_unchecked(dif, i * 4 + c, v)
+        }
+        mem.set_byte_unchecked(dif, i * 4 + 3, 255)
+    }
+    shot(b, dif, w, w, 0x000000, 0, "The difference, 100 times over", "Black is the same byte. A difference of 1 in 255 shows as dark grey.", -1)
+    free(dif)
+    draw.draw_free(d)
+    scene.scene_free(s)
+}
+
+// ------------------------------------------------------ in three dimensions
+
+// The flat tiger through a space, on a ground of `ground` (an 0xRRGGBB, or
+// -1 for none), into a picture `out` square.
+seen(sp: ptr, src: ptr, dst: ptr, ground: int, piece: float, light: float) -> int {
+    if ground >= 0 {
+        gp = scene.scene_paint_solid(dst, ((ground >> 16) & 255) * light, ((ground >> 8) & 255) * light, (ground & 255) * light, 1.0)
+        _q = space.space_quad(sp, dst, 0.0, 0.0, SIDE, SIDE, gp, piece)
+    }
+    return space.space_scene(sp, src, dst, piece, light, 0.0)
+}
+
+three(b: *Book) {
+    section(b, "three", "In three dimensions (test code, not the package)", "ae2d is two-dimensional and stays so: nothing in this section is in the package. It is tests/gallery/space.ae, a few hundred lines that take each point of the records through a camera and hand ae2d the flat result. It is here to show what an engine could do with these records. The shapes are drawn after they are projected, so an edge is as sharp edge-on or close up as it is face-on. Ae3D's scene2d shows a page as a texture today, which is right for most things; this is what the same records allow as well.")
+    out = 400
+    src = tiger_in(800, 800, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+
+    // Face on through the camera, against the package's own picture.
+    sp = space.space_new(SIDE, out * 1.0, out * 1.0)
+    dst = scene.scene_new(out, out, 1.0)
+    lost = seen(sp, src, dst, -1, 0.0, 1.0)
+    scene.scene_settle(dst)
+    d, ms = paint(dst, out, out)
+    own = tiger_in(out, out, 0.5, 0.0, 0.0, 0.5, 0.0, 0.0)
+    d0, _m0 = paint(own, out, out)
+    worst, far = apart(draw.draw_pixels(d), draw.draw_pixels(d0), out * out * 4, 24)
+    check(b, "face on, it is the package's own picture: ${far} of ${out * out * 4} channels more than 24 of 255 apart (strokes are joined round here, mitred there)", far * 100 < out * out * 4)
+    check(b, "every record carried (${lost} lost)", lost == 0)
+    shot(b, draw.draw_pixels(d), out, out, 0xffffff, 0, "Face on, through the camera", "The check on the method: with nothing turned, the projected records are the flat picture.", ms)
+    draw.draw_free(d)
+    draw.draw_free(d0)
+    scene.scene_free(own)
+    scene.scene_free(dst)
+    space.space_free(sp)
+
+    for (k = 0; k < 4; k++) {
+        deg = 35.0
+        if k == 1 { deg = 60.0 }
+        if k == 2 { deg = 78.0 }
+        if k == 3 { deg = 87.0 }
+        sp = space.space_new(SIDE, out * 1.0, out * 0.82)
+        space.space_turn(sp, 0.0, deg, 0.0)
+        dst = scene.scene_new(out, out, 1.0)
+        lost = seen(sp, src, dst, 0xf4efe4, 0.0, 1.0)
+        scene.scene_settle(dst)
+        d, ms = paint(dst, out, out)
+        check(b, "every record carried and drawn (${lost} lost, ${draw.draw_skipped(d)} skipped)", lost == 0 && draw.draw_skipped(d) == 0)
+        shot(b, draw.draw_pixels(d), out, out, 0x2b3440, 0, "Turned ${deg as int}&deg; about the upright", "A page standing in the world, seen from the side. The near edge is larger than the far one: that is the camera, which six numbers cannot say.", ms)
+        draw.draw_free(d)
+        scene.scene_free(dst)
+        space.space_free(sp)
+    }
+
+    // Pulled apart: each item a little nearer the eye than the one before.
+    for (k = 0; k < 4; k++) {
+        deg = 0.0
+        if k == 1 { deg = 30.0 }
+        if k == 2 { deg = 58.0 }
+        if k == 3 { deg = 80.0 }
+        sp = space.space_new(SIDE, out * 1.0, out * 0.8)
+        space.space_turn(sp, 0.0, 0.0 - deg, 0.0)
+        dst = scene.scene_new(out, out, 1.0)
+        lost = space.space_scene(sp, src, dst, 0.0, 1.0, 2.0)
+        scene.scene_settle(dst)
+        d, ms = paint(dst, out, out)
+        check(b, "every record carried and drawn (${lost} lost, ${draw.draw_skipped(d)} skipped)", lost == 0 && draw.draw_skipped(d) == 0)
+        note = "The tiger is 305 shapes painted one over another. Here each is lifted 2 units nearer the eye than the one before, a stack 610 deep. Face on, that is the flat picture."
+        if k > 0 { note = "The same stack, turned. The picture comes apart into the layers it was painted as: the illusion of one flat drawing was the order of painting." }
+        shot(b, draw.draw_pixels(d), out, out, 0x2b3440, 0, "Pulled apart, turned ${deg as int}&deg;", note, ms)
+        draw.draw_free(d)
+        scene.scene_free(dst)
+        space.space_free(sp)
+    }
+
+    // A floor of tigers.
+    wide = 800
+    dst = scene.scene_new(wide, out, 1.0)
+    total = 0
+    for (row = 0; row < 5; row++) {
+        for (col = 0; col < 7; col++) {
+            sp = space.space_new(SIDE, out * 1.0, out * 1.0)
+            space.space_turn(sp, 0.0, 0.0, 180.0)
+            space.space_turn_more(sp, 80.0, 0.0, 0.0)
+            space.space_at(sp, 0.0, 700.0, 1100.0)
+            space.space_lens(sp, 420.0, wide / 2.0, 20.0)
+            space.space_offset(sp, (col - 3) * SIDE, (0 - row) * SIDE)
+            tint = 0xf4efe4
+            if ((row + col) & 1) == 1 { tint = 0xd9e4ec }
+            total = total + seen(sp, src, dst, tint, 0.0, 1.0)
+            space.space_free(sp)
+        }
+    }
+    scene.scene_settle(dst)
+    d, ms = paint(dst, wide, out)
+    check(b, "35 tigers, ${scene.scene_count(dst)} items, every record carried and drawn (${total} lost, ${draw.draw_skipped(d)} skipped)", total == 0 && draw.draw_skipped(d) == 0)
+    shot(b, draw.draw_pixels(d), wide, out, 0x2b3440, 0, "A floor of tigers", "Thirty-five pages laid flat and looked along. The far ones are a few pixels high and still drawn from their shapes.", ms)
+    draw.draw_free(d)
+    scene.scene_free(dst)
+
+    // A box: three of its six faces are towards the eye.
+    dst = scene.scene_new(out, out, 1.0)
+    total = 0
+    faces = 0
+    for (k = 0; k < 6; k++) {
+        sp = space.space_new(SIDE, out * 1.0, out * 0.5)
+        space.space_lift(sp, 0.0 - SIDE / 2.0)
+        light = 1.0
+        if k == 1 { space.space_turn(sp, 0.0, 90.0, 0.0); light = 0.72 }
+        if k == 2 { space.space_turn(sp, 0.0, -90.0, 0.0); light = 0.72 }
+        if k == 3 { space.space_turn(sp, 90.0, 0.0, 0.0); light = 0.88 }
+        if k == 4 { space.space_turn(sp, -90.0, 0.0, 0.0); light = 0.88 }
+        if k == 5 { space.space_turn(sp, 0.0, 180.0, 0.0); light = 0.6 }
+        space.space_turn_more(sp, -24.0, 34.0, 0.0)
+        if space.space_faces_us(sp) {
+            faces = faces + 1
+            total = total + seen(sp, src, dst, 0xf4efe4, 0.0, light)
+        }
+        space.space_free(sp)
+    }
+    scene.scene_settle(dst)
+    d, ms = paint(dst, out, out)
+    check(b, "${faces} faces of six are towards the eye; every record of them carried and drawn (${total} lost, ${draw.draw_skipped(d)} skipped)", faces == 3 && total == 0 && draw.draw_skipped(d) == 0)
+    shot(b, draw.draw_pixels(d), out, out, 0x2b3440, 0, "A box", "A page on each face, each face its own turn, the far three not drawn. The side faces are the same colours made darker, record by record.", ms)
+    draw.draw_free(d)
+    scene.scene_free(dst)
+
+    // Round a cylinder.
+    sp = space.space_new(SIDE, out * 1.0, out * 0.8)
+    space.space_surface(sp, space.ROLL, 290.0, 0.0, 0.0)
+    space.space_turn(sp, -14.0, 0.0, 0.0)
+    dst = scene.scene_new(out, out, 1.0)
+    lost = seen(sp, src, dst, 0xf4efe4, 12.0, 1.0)
+    scene.scene_settle(dst)
+    d, ms = paint(dst, out, out)
+    check(b, "every record carried and drawn (${lost} lost, ${draw.draw_skipped(d)} skipped)", lost == 0 && draw.draw_skipped(d) == 0)
+    shot(b, draw.draw_pixels(d), out, out, 0x2b3440, 0, "Round a cylinder", "A label on a can. A curved surface bends straight lines, so each line is cut into pieces 12 units long before it goes round.", ms)
+    draw.draw_free(d)
+    scene.scene_free(dst)
+    space.space_free(sp)
+
+    // A flag.
+    sp = space.space_new(SIDE, out * 1.0, out * 0.78)
+    space.space_surface(sp, space.WAVE, 46.0, 0.0145, 0.6)
+    space.space_turn(sp, -18.0, 28.0, 0.0)
+    dst = scene.scene_new(out, out, 1.0)
+    lost = seen(sp, src, dst, 0xf4efe4, 12.0, 1.0)
+    scene.scene_settle(dst)
+    d, ms = paint(dst, out, out)
+    check(b, "every record carried and drawn (${lost} lost, ${draw.draw_skipped(d)} skipped)", lost == 0 && draw.draw_skipped(d) == 0)
+    shot(b, draw.draw_pixels(d), out, out, 0x2b3440, 0, "A flag", "The page over a wave, turned and tilted.", ms)
+    draw.draw_free(d)
+    scene.scene_free(dst)
+    space.space_free(sp)
+
+    // Close to a turned page: the records through the camera, and the same
+    // page as a 512 by 512 texture read between its texels.
+    sp = space.space_new(SIDE, out * 1.0, out * 9.0)
+    space.space_turn(sp, 8.0, 52.0, 0.0)
+    space.space_offset(sp, SIDE / 2.0 - EYE_X, SIDE / 2.0 - EYE_Y)
+    dst = scene.scene_new(out, out, 1.0)
+    lost = seen(sp, src, dst, 0xf4efe4, 0.0, 1.0)
+    scene.scene_settle(dst)
+    d, ms = paint(dst, out, out)
+    check(b, "every record carried and drawn (${lost} lost, ${draw.draw_skipped(d)} skipped)", lost == 0 && draw.draw_skipped(d) == 0)
+    shot(b, draw.draw_pixels(d), out, out, 0x2b3440, 0, "Close up: the records through the camera", "Nine times closer to a page turned 52&deg;. The shapes are projected and then drawn, so the edges are as sharp as the bake allows.", ms)
+    draw.draw_free(d)
+    scene.scene_free(dst)
+
+    side = 512
+    page = scene.scene_new(side, side, 1.0)
+    pg = scene.scene_paint_solid(page, 244.0, 239.0, 228.0, 1.0)
+    _r = scene.scene_rect(page, 0.0, 0.0, side * 1.0, side * 1.0, 0.0, 0.0, pg)
+    px2 = scene.scene_xf(page, 0, side / SIDE, 0.0, 0.0, side / SIDE, 0.0, 0.0)
+    tiger.tiger(page, px2)
+    scene.scene_settle(page)
+    dp, _mp = paint(page, side, side)
+    tex = draw.draw_pixels(dp)
+    pic = malloc(out * out * 4)
+    long t0 = now()
+    for (y = 0; y < out; y++) {
+        for (x = 0; x < out; x++) {
+            i = (y * out + x) * 4
+            hit, u, v = space.space_back(sp, x + 0.5, y + 0.5)
+            mem.set_int_unchecked(pic, i, 0)
+            if !hit { continue }
+            tx = u * side / SIDE - 0.5
+            ty = v * side / SIDE - 0.5
+            if tx < 0.0 || ty < 0.0 || tx >= side - 1.0 || ty >= side - 1.0 { continue }
+            ix = tx as int
+            iy = ty as int
+            fx = tx - ix
+            fy = ty - iy
+            for (c = 0; c < 4; c++) {
+                p00 = mem.get_byte_unchecked(tex, (iy * side + ix) * 4 + c)
+                p10 = mem.get_byte_unchecked(tex, (iy * side + ix + 1) * 4 + c)
+                p01 = mem.get_byte_unchecked(tex, ((iy + 1) * side + ix) * 4 + c)
+                p11 = mem.get_byte_unchecked(tex, ((iy + 1) * side + ix + 1) * 4 + c)
+                top = p00 + (p10 - p00) * fx
+                bot = p01 + (p11 - p01) * fx
+                mem.set_byte_unchecked(pic, i + c, (top + (bot - top) * fy + 0.5) as int)
+            }
+        }
+    }
+    long t1 = now()
+    shot(b, pic, out, out, 0x2b3440, 0, "Close up: the page as a 512 texture", "The same view of the same page, drawn flat once at 512 &times; 512 and read between its texels. Each texel is about seven pixels here. This is right for a page seen at its own size, and it costs nothing to turn; it is the one thing a texture cannot do.", t1 - t0)
+    free(pic)
+    draw.draw_free(dp)
+    scene.scene_free(page)
+    space.space_free(sp)
+    scene.scene_free(src)
+}
+
+main() {
+    b = malloc(sizeof(Book)) as *Book
+    b.sb = strbuilder.new(1 << 20)
+    b.notes = strbuilder.new(1024)
+    b.times = strbuilder.new(4096)
+    b.shots = 0
+    b.checks = 0
+    b.failed = 0
+    b.bytes = 0
+    long began = now()
+
+    share = as_baked(b)
+    sizes(b, share)
+    transforms(b)
+    zoom(b)
+    clips(b)
+    asking(b)
+    consumers(b)
+    three(b)
+    _c = strbuilder.append(b.sb, "</div></section>\n")
+    long took = now() - began
+
+    rev = os_getenv("AE2D_REV")
+    if rev == null { rev = "a working tree" }
+    where = os_getenv("AE2D_WHERE")
+    if where == null { where = "this machine" }
+    stamp = os_getenv("AE2D_WHEN")
+    if stamp == null { stamp = "" }
+    verdict = "<span class=\"pill good\">all ${b.checks} checks passed</span>"
+    if b.failed > 0 { verdict = "<span class=\"pill fail\">${b.failed} of ${b.checks} checks FAILED</span>" }
+
+    page = strbuilder.new(b.bytes * 2 + (1 << 20))
+    _h = strbuilder.append(page, "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>ae2d: the tiger gallery</title>\n<style>\n:root{--bg:#fbfaf7;--fg:#1d2126;--dim:#5d6670;--line:#dcd8cf;--card:#ffffff;--good:#1c7c4a;--bad:#b3261e;--accent:#b8520a}\n@media (prefers-color-scheme:dark){:root{--bg:#16191d;--fg:#e8e6e1;--dim:#9aa3ad;--line:#2e343b;--card:#1e2227;--good:#5fd08f;--bad:#ff8a80;--accent:#f0a35e}}\n*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}\nheader,section,footer{max-width:1320px;margin:0 auto;padding:24px 28px}\nh1{font-size:30px;margin:0 0 6px}h2{font-size:22px;margin:18px 0 4px;padding-top:18px;border-top:1px solid var(--line)}h3{font-size:15px;margin:0 0 4px}\n.lead{color:var(--dim);max-width:78ch;margin:0 0 16px}\n.meta{color:var(--dim);font-size:13px}\nnav a{color:var(--accent);margin-right:14px;text-decoration:none;white-space:nowrap}nav{margin-top:12px}\n.pill{display:inline-block;padding:3px 12px;border-radius:999px;font-weight:600;font-size:14px}.good{background:var(--good);color:#fff}.fail{background:var(--bad);color:#fff}\n.grid{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}\nfigure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;max-width:100%}\nfigure img{display:block;max-width:100%;height:auto}img.crisp{image-rendering:pixelated}\nfigcaption{padding:10px 12px 12px;max-width:400px}figure img[width=\"800\"]+figcaption{max-width:800px}\nfigcaption p{margin:0 0 6px;color:var(--dim);font-size:13px}\nfigcaption ul{margin:0;padding:0;list-style:none;font-size:13px}\nli.ok::before{content:\"\\2713  \";color:var(--good);font-weight:700}li.bad{color:var(--bad);font-weight:700}\n.ms{float:right;font-weight:400;color:var(--dim);font-variant-numeric:tabular-nums}\ntable{border-collapse:collapse;font-size:13px}td,th{padding:3px 14px 3px 0;text-align:left;border-bottom:1px solid var(--line)}td.n{text-align:right;font-variant-numeric:tabular-nums}\n</style></head><body>\n")
+    _t = strbuilder.append(page, "<header><h1>ae2d: the tiger gallery</h1><p class=\"lead\">Test results to look at. Every picture below was drawn by ae2d when this page was made, from one set of baked records, and each lists what was checked about it. ${verdict}</p><p class=\"meta\">${b.shots} pictures, ${b.checks} checks, ${took} ms in all &middot; ae2d ${rev} &middot; ${where} &middot; ${stamp}</p><nav><a href=\"#baked\">As baked</a><a href=\"#sizes\">Sizes</a><a href=\"#transforms\">Transforms</a><a href=\"#zoom\">Zoom</a><a href=\"#clips\">Clips, layers, colours</a><a href=\"#asking\">Asking a scene</a><a href=\"#consumers\">CPU and GPU</a><a href=\"#three\">Three dimensions (test code)</a><a href=\"#times\">Timings</a></nav></header>\n")
+    _b = strbuilder.append(page, strbuilder.finish(b.sb))
+    _m = strbuilder.append(page, "<section id=\"times\"><h2>Timings</h2><p class=\"lead\">Each picture drawn once, on one core, timed to the millisecond. A single run on a machine doing other things: a guide to the order of things, not a benchmark.</p><table><tr><th>Picture</th><th>Size</th><th>ms</th></tr>\n")
+    _n = strbuilder.append(page, strbuilder.finish(b.times))
+    _f = strbuilder.append(page, "</table></section>\n<footer class=\"meta\"><p>Made by tests/gallery/gallery.ae. The tiger is the Ghostscript tiger, GPL, kept as test data in tests/gpl (see its NOTICE); ae2d itself is MIT and has none of it. The section on three dimensions is test code and is not part of the package.</p></footer></body></html>\n")
+    out = os_getenv("AE2D_GALLERY")
+    if out == null { out = "build/gallery/index.html" }
+    err = fs.write_binary(out, string.bytes(strbuilder.finish(page)))
+    if err != "" { println("gallery: could not write ${out}: ${err}"); exit(1) }
+    println("gallery: ${b.shots} pictures, ${b.checks} checks, ${b.failed} failed, ${took} ms; ${out}")
+    if b.failed > 0 { exit(1) }
+}
