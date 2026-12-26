@@ -190,7 +190,7 @@ frame(px: ptr, w: int, h: int, x0: int, y0: int, x1: int, y1: int, r: int, g: in
 // ---------------------------------------------------------------- as baked
 
 as_baked(b: *Book) -> int {
-    section(b, "baked", "The tiger, as baked", "The <a href=\"https://commons.wikimedia.org/wiki/File:Ghostscript_Tiger.svg\">Ghostscript tiger</a> (GPL test data, tests/gpl) is here as Aether source: 305 records of flattened paths, written by ae2d.scenecode from the SVG. The program that drew this page imports ae2d and Aether's standard library, and no SVG reader.", "as_baked")
+    section(b, "baked", "The tiger, as baked", "The <a href=\"https://commons.wikimedia.org/wiki/File:Ghostscript_Tiger.svg\" target=\"_blank\" rel=\"noopener\">Ghostscript tiger</a> (GPL test data, tests/gpl) is here as Aether source: 305 records of flattened paths, written by ae2d.scenecode from the SVG. The program that drew this page imports ae2d and Aether's standard library, and no SVG reader.", "as_baked")
     s = tiger_in(800, 800, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
     d, ms = paint(s, 800, 800)
     fills, lines, rows, looked = draw.draw_work(d)
@@ -1002,7 +1002,7 @@ main() {
     _b = strbuilder.append(page, strbuilder.finish(b.sb))
     _m = strbuilder.append(page, "<section id=\"times\"><h2>Timings</h2><p class=\"lead\">Each picture drawn once, on one core, timed to the millisecond. A single run on a machine doing other things: a guide to the order of things, not a benchmark.</p><table><tr><th>Picture</th><th>Size</th><th>ms</th></tr>\n")
     _n = strbuilder.append(page, strbuilder.finish(b.times))
-    _f = strbuilder.append(page, "</table></section>\n<footer class=\"meta\"><p>Made by tests/gallery/gallery.ae. The tiger is the <a href=\"https://commons.wikimedia.org/wiki/File:Ghostscript_Tiger.svg\">Ghostscript tiger</a> (Wikimedia Commons), GPL, kept as test data in tests/gpl (see its NOTICE); ae2d itself is MIT and has none of it. The section on three dimensions is test code and is not part of the package.</p></footer></body></html>\n")
+    _f = strbuilder.append(page, "</table></section>\n<footer class=\"meta\"><p>Made by tests/gallery/gallery.ae. The tiger is the <a href=\"https://commons.wikimedia.org/wiki/File:Ghostscript_Tiger.svg\" target=\"_blank\" rel=\"noopener\">Ghostscript tiger</a> (Wikimedia Commons), GPL, kept as test data in tests/gpl (see its NOTICE); ae2d itself is MIT and has none of it. The section on three dimensions is test code and is not part of the package.</p></footer></body></html>\n")
     out = os_getenv("AE2D_GALLERY")
     if out == null { out = "build/gallery/index.html" }
     err = fs.write_binary(out, string.bytes(strbuilder.finish(page)))
