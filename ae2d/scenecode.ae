@@ -170,6 +170,10 @@ scene_code(src: ptr, name: string, source: string) -> string {
         g = scene.scene_item_geom(src, i)
         paint = scene.scene_item_paint(src, i)
         flags = scene.scene_flags(src, i)
+        // An item is named only when a line below uses the name, so that the
+        // module compiles without a warning of a variable not used.
+        it = "_i${i}"
+        if (flags & scene.F_HIDDEN) != 0 { it = "i${i}" }
         if kind == scene.FILL || kind == scene.STROKE {
             key = " ${g} "
             if string.contains(done, key) == 0 {
@@ -179,17 +183,17 @@ scene_code(src: ptr, name: string, source: string) -> string {
             if kind == scene.FILL {
                 rule = 0
                 if (flags & scene.F_EVENODD) != 0 { rule = 1 }
-                _fi = strbuilder.append(sb, "    i${i} = scene.scene_fill(s, g${g}, p${paint}, ${rule})\n")
+                _fi = strbuilder.append(sb, "    ${it} = scene.scene_fill(s, g${g}, p${paint}, ${rule})\n")
             } else {
                 aux = scene.scene_item_aux(src, i)
-                _si = strbuilder.append(sb, "    i${i} = scene.scene_stroke(s, g${g}, p${paint}, ${_num(_f(f, aux))}, ${(flags >> scene.CAP_SHIFT) & 3}, ${(flags >> scene.JOIN_SHIFT) & 3}, ${_num(_f(f, aux + 1))})\n")
+                _si = strbuilder.append(sb, "    ${it} = scene.scene_stroke(s, g${g}, p${paint}, ${_num(_f(f, aux))}, ${(flags >> scene.CAP_SHIFT) & 3}, ${(flags >> scene.JOIN_SHIFT) & 3}, ${_num(_f(f, aux + 1))})\n")
             }
         } else if kind == scene.RECT {
-            _re = strbuilder.append(sb, "    i${i} = scene.scene_rect(s, ${_num(_f(f, g + 4))}, ${_num(_f(f, g + 5))}, ${_num(_f(f, g + 6))}, ${_num(_f(f, g + 7))}, ${_num(_f(f, g + 8))}, ${_num(_f(f, g + 9))}, p${paint})\n")
+            _re = strbuilder.append(sb, "    ${it} = scene.scene_rect(s, ${_num(_f(f, g + 4))}, ${_num(_f(f, g + 5))}, ${_num(_f(f, g + 6))}, ${_num(_f(f, g + 7))}, ${_num(_f(f, g + 8))}, ${_num(_f(f, g + 9))}, p${paint})\n")
         } else if kind == scene.DISC {
-            _di = strbuilder.append(sb, "    i${i} = scene.scene_disc(s, ${_num(_f(f, g + 4))}, ${_num(_f(f, g + 5))}, ${_num(_f(f, g + 6))}, p${paint})\n")
+            _di = strbuilder.append(sb, "    ${it} = scene.scene_disc(s, ${_num(_f(f, g + 4))}, ${_num(_f(f, g + 5))}, ${_num(_f(f, g + 6))}, p${paint})\n")
         } else if kind == scene.RING {
-            _ri = strbuilder.append(sb, "    i${i} = scene.scene_ring(s, ${_num(_f(f, g + 4))}, ${_num(_f(f, g + 5))}, ${_num(_f(f, g + 6))}, ${_num(_f(f, g + 7))}, p${paint})\n")
+            _ri = strbuilder.append(sb, "    ${it} = scene.scene_ring(s, ${_num(_f(f, g + 4))}, ${_num(_f(f, g + 5))}, ${_num(_f(f, g + 6))}, ${_num(_f(f, g + 7))}, p${paint})\n")
         }
         if (flags & scene.F_HIDDEN) != 0 { _hi = strbuilder.append(sb, "    scene.scene_hide(s, i${i}, 1)\n") }
     }
