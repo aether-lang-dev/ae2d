@@ -6,7 +6,7 @@ import std.mem
 import ae2d.scene
 import ae2d.draw
 import ae2d.picture
-import ae2d.picture (picture, at, turned, placed, disc, ring, rect, rgb)
+import ae2d.picture (picture, at, turned, disc, ring, rect, rgb)
 
 extern exit(code: int)
 extern sin(x: float) -> float
@@ -41,7 +41,7 @@ same(a: ptr, b: ptr) -> bool {
 
 // A function of the caller's that adds to the picture it is called in.
 twig(_ctx: ptr, depth: int) {
-    placed(_ctx, 0.0, -20.0, 25.0, 0.8) {
+    at(_ctx, 0.0, -20.0, 25.0, 0.8) {
         rect(-2.0, -20.0, 4.0, 20.0, 2.0, rgb(90.0, 60.0, 40.0))
         if depth > 0 { twig(depth - 1) }
     }
@@ -58,10 +58,10 @@ main() {
             for (i = 0; i < 12; i++) {
                 turned(i * 30.0) { if i % 3 == 0 { rect(-2.0, -60.0, 4.0, 14.0, 2.0, red) } else { disc(3.0, red) } }
             }
-            hand = placed(5.0, 0.0, 48.0, 1.5) { rect(-3.0, -40.0, 6.0, 50.0, 3.0, red) }
+            hand = at(5.0, 0.0, 48.0, 1.5) { rect(-3.0, -40.0, 6.0, 50.0, 3.0, red) }
             ring(62.0, 3.0, red)
         }
-        at(30.0, 190.0) { twig(4) }
+        at(30.0, 190.0, size: 1.0) { twig(4) }
     }
 
     b = scene.scene_new(200, 200, 1.0)

@@ -15,7 +15,7 @@ import std.fs
 import std.os (os_getenv)
 import ae2d.scene
 import ae2d.draw
-import ae2d.picture (picture, at, placed, disc, rect, rgb, place_xf)
+import ae2d.picture (picture, at, disc, rect, rgb, place_xf)
 import tests.gallery.book (Book, book_new, book_done, now, check, section, shot, movie, card, paint, apart)
 
 extern exit(code: int)
@@ -160,7 +160,7 @@ struct Tree {
 
 // [tree
 branch(_ctx: ptr, t: *Tree, bent: float, depth: int) {
-    placed(_ctx, 0, -LIMB, bent + t.lean, 0.76) {
+    at(_ctx, 0, -LIMB, bent + t.lean, 0.76) {
         rect(-4, -LIMB, 8, LIMB + 2, 4, rgb(92 - depth * 4, 62 + depth * 11, 44))
         if depth < 9 {
             branch(t, -t.left, depth + 1)        // it calls itself, twice
@@ -189,7 +189,7 @@ grown(w: int, h: int, size: float, left: float, right: float, lean: float) -> (p
     t.right = right
     t.lean = lean
     picture(s) {
-        root = placed(w / 2.0, h - 8.0 + LIMB * size, 0.0, size) { branch(t, 0.0, 0) }
+        root = at(w / 2.0, h - 8.0 + LIMB * size, size: size) { branch(t, 0.0, 0) }
         t.joints = place_xf(root) + 1
     }
     scene.scene_settle(s)

@@ -23,9 +23,9 @@
 // A function that adds to a picture takes the place as `_ctx: ptr`, first,
 // and is called without it from inside a block:
 //
-//   leaf(_ctx: ptr, size: float) { placed(_ctx, 0.0, 0.0, 0.0, size) { disc(4.0, rgb(40.0, 160.0, 60.0)) } }
+//   leaf(_ctx: ptr, size: float) { at(_ctx, 0.0, 0.0, size: size) { disc(4.0, rgb(40.0, 160.0, 60.0)) } }
 
-exports ( picture, at, turned, placed, disc, ring, rect, rgb, move, turn, place_xf )
+exports ( picture, at, turned, disc, ring, rect, rgb, move, turn, place_xf )
 
 import std.math
 import ae2d.scene
@@ -38,21 +38,18 @@ extern cos(x: float) -> float
 // The scene itself, as the place its outermost things are.
 picture(s: ptr) -> ptr { return scene.scene_place(s, 0) }
 
-// A place inside this one: at (x, y).
-at(_ctx: ptr, x: float, y: float) -> ptr { return placed(_ctx, x, y, 0.0, 1.0) }
-
-// The same place, turned clockwise by `degrees`.
-turned(_ctx: ptr, degrees: float) -> ptr { return placed(_ctx, 0.0, 0.0, degrees, 1.0) }
-
-// Both at once, and `size` times as big: one transform, where one inside
-// another would be three. (Not defaults of at's: Aether does not fill those
-// in before a block.)
-placed(_ctx: ptr, x: float, y: float, degrees: float, size: float) -> ptr {
+// A place inside this one: at (x, y), turned clockwise by `degrees` there, and
+// `size` times as big: at(x, y, 45), at(x, y, size: 2). (Leaving one out before
+// a block needs Aether 0.1038.0.)
+at(_ctx: ptr, x: float, y: float, degrees: float = 0.0, size: float = 1.0) -> ptr {
     s = scene.scene_place_scene(_ctx)
     c = cos(degrees * RAD) * size
     n = sin(degrees * RAD) * size
     return scene.scene_place(s, scene.scene_xf(s, scene.scene_place_xf(_ctx), c, n, 0.0 - n, c, x, y))
 }
+
+// The same place, turned clockwise by `degrees`.
+turned(_ctx: ptr, degrees: float) -> ptr { return at(_ctx, 0.0, 0.0, degrees) }
 
 // A colour, 0 to 255 each and `a` from 0 to 1. Every call is a paint of its
 // own: name one and use it twice, and scene_paint_set_solid changes both.

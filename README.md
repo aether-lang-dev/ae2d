@@ -42,7 +42,8 @@ scene.scene_settle(s)
 The blocks run once, as code: a loop is `for`, a choice is `if`. What they
 leave is the scene's records, the same ones the calls of `ae2d.scene` make,
 and either can be used on one scene. `ae2d/picture.ae` has all the words;
-`move` and `turn` change a place afterwards.
+`move` and `turn` change a place afterwards. `ae2d.picture` needs
+Aether 0.1038.0.
 
 `ae2d/scene.ae`'s header is the description of the format and is meant to be
 read in place of a design document. `ae2d/gpu.ae`'s is the same for the GPU
