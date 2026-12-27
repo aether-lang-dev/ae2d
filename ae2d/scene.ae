@@ -85,6 +85,7 @@ exports (
     scene_new, scene_free, scene_clear, scene_width, scene_height, scene_scale, scene_set_scale, scene_bytes,
     scene_id, scene_use_xf, scene_use_clip, scene_current_clip,
     scene_xf, scene_xf_set, scene_xf_move, scene_xf_count, scene_xf_parent, scene_xf_local, scene_world,
+    scene_place, scene_place_scene, scene_place_xf,
     scene_paint_solid, scene_color, scene_paint_linear, scene_paint_radial, scene_paint_stop, scene_paint_set_solid,
     scene_paint_count, scene_paint_at,
     scene_path_begin, scene_path_move, scene_path_line, scene_path_close, scene_path_end, scene_path_points,
@@ -172,6 +173,10 @@ const CL: int = 48
 // A resource: pointer, w, h, bytes, owned, used, kind, hash.
 const RS: int = 40
 
+// A place: the scene, the transform. A block of them starts with the next block.
+const PLACE: int = 16
+const PLACES: int = 255
+
 const MOST_DAMAGE: int = 8
 const CELL_SHIFT: int = 5
 // A cell of the order grid: the order below which nothing in it need be
@@ -202,6 +207,9 @@ struct Scene {
     rs_n: int
     rs_cap: int
     colours: ptr     // intmap: a colour's bits to its paint (scene_color)
+    places: ptr      // the block of places being filled (scene_place)
+    pl_first: ptr    //   the first, which an emptied scene starts again from
+    pl_n: int        //   places given in that block
     cur_id: long
     cur_xf: int
     cur_clip: int
@@ -269,6 +277,9 @@ scene_new(w: int, h: int, scale: float) -> ptr {
     s.rss = malloc(s.rs_cap * RS)
     s.rs_n = 0
     s.colours = intmap.new(0)
+    s.places = null
+    s.pl_first = null
+    s.pl_n = 0
     s.pb = -1
     s.pb_pts, _e3 = floatarr.new(512)
     s.pb_subs, _e4 = floatarr.new(48)
@@ -315,6 +326,8 @@ _empty(s: *Scene) {
     s.cl_n = 1
     _z = mem.set(s.cls, 0, CL)
     intmap.clear(s.colours)
+    s.places = s.pl_first
+    s.pl_n = 0
     s.cur_id = 0
     s.cur_xf = 0
     s.cur_clip = 0
@@ -350,6 +363,12 @@ scene_free(p: ptr) {
     free(s.cls)
     free(s.rss)
     intmap.free(s.colours)
+    at = s.pl_first
+    while at != null {
+        next = mem.get_ptr(at, 0)
+        free(at)
+        at = next
+    }
     floatarr.floatarr_free(s.pb_pts)
     floatarr.floatarr_free(s.pb_subs)
     free(s.lay)
@@ -502,6 +521,32 @@ scene_xf_move(p: ptr, slot: int, e: float, f: float) {
     s.xf_dirty = 1
     s.settled = 0
 }
+
+// A scene and one of its transforms as one pointer, for a caller whose own
+// functions have room for only that (ae2d.picture's blocks). The scene's: it
+// lasts until the scene is cleared, rebuilt or freed.
+scene_place(p: ptr, slot: int) -> ptr {
+    s = p as *Scene
+    if s.places == null || s.pl_n == PLACES {
+        // the block after this one, kept from before the scene was emptied, or a new one
+        block = null
+        if s.places != null { block = mem.get_ptr(s.places, 0) }
+        if block == null {
+            block = malloc(PLACE * (PLACES + 1))
+            _n = mem.set_ptr(block, 0, null)
+            if s.places == null { s.pl_first = block } else { _l = mem.set_ptr(s.places, 0, block) }
+        }
+        s.places = block
+        s.pl_n = 0
+    }
+    s.pl_n = s.pl_n + 1
+    at = s.places + s.pl_n * PLACE
+    _a = mem.set_ptr(at, 0, p)
+    _b = mem.set_int(at, 8, slot)
+    return at
+}
+scene_place_scene(place: ptr) -> ptr { return mem.get_ptr(place, 0) }
+scene_place_xf(place: ptr) -> int { return mem.get_int(place, 8) }
 
 scene_xf_count(p: ptr) -> int { s = p as *Scene; return s.xf_n }
 

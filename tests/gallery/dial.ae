@@ -12,38 +12,33 @@ import std.fs
 import std.os (os_getenv)
 import ae2d.scene
 import ae2d.draw
+import ae2d.picture
+import ae2d.picture (picture, at, turned, disc, rect, rgb)
 import tests.gallery.png
 
 extern exit(code: int)
 
-dial(s: ptr) -> int {
+dial(s: ptr) -> ptr {
+    hand = null as ptr
     // [page
-    ink = scene.scene_paint_solid(s, 29.0, 33.0, 38.0, 1.0)
-    red = scene.scene_paint_solid(s, 214.0, 58.0, 44.0, 1.0)
-    face = scene.scene_xf(s, 0, 1.0, 0.0, 0.0, 1.0, 160.0, 160.0)
-
-    // sixty ticks, every fifth one long
-    for (i = 0; i < 60; i++) {
-        scene.scene_use_xf(s, turned(s, face, i * 6.0))
-        reach = 8.0
-        if i % 5 == 0 { reach = 22.0 }
-        _tick = scene.scene_rect(s, -2.0, -150.0, 2.0, reach - 150.0, 2.0, 2.0, ink)
+    picture(s) {
+        ink = rgb(29, 33, 38)
+        red = rgb(214, 58, 44)
+        at(160, 160) {
+            // sixty ticks, every fifth one long
+            for (i = 0; i < 60; i++) {
+                reach = 8
+                if i % 5 == 0 { reach = 22 }
+                turned(i * 6) { rect(-2, -150, 4, reach, 2, ink) }
+            }
+            hand = turned(48) {
+                rect(-4, -118, 8, 144, 4, red)
+                disc(11, red)
+            }
+        }
     }
-    hand = turned(s, face, 48.0)
-    scene.scene_use_xf(s, hand)
-    _hand = scene.scene_rect(s, -4.0, -118.0, 4.0, 26.0, 4.0, 4.0, red)
-    _hub = scene.scene_disc(s, 0.0, 0.0, 11.0, red)
     // page]
     return hand
-}
-
-extern sin(x: float) -> float
-extern cos(x: float) -> float
-
-// A transform inside `parent`, turned by `degrees`.
-turned(s: ptr, parent: int, degrees: float) -> int {
-    a = degrees * 0.0174532925199433
-    return scene.scene_xf(s, parent, cos(a), sin(a), 0.0 - sin(a), cos(a), 0.0, 0.0)
 }
 
 between(t: string, from: string, to: string) -> string {
@@ -86,6 +81,6 @@ main() {
     code = said(between(mine, "// [page\n", "    // page]"))
     same = string.length(code) > 200 && string.equals(shown, code) == 1
     if !same { println("dial: FAIL the front page prints other code than this picture's"); exit(1) }
-    if draw.draw_skipped(d) != 0 || scene.scene_count(s) != 62 || hand <= 0 { println("dial: FAIL not drawn as asked"); exit(1) }
+    if draw.draw_skipped(d) != 0 || scene.scene_count(s) != 62 || hand == null { println("dial: FAIL not drawn as asked"); exit(1) }
     println("gallery: the front page's dial, 62 shapes, drawn by the code printed beside it")
 }

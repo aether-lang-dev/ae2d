@@ -24,15 +24,25 @@ or a checkout patched in (a git submodule under `deps/`, with `[patch]` in
 
 ```aether
 import ae2d.scene
-import ae2d.draw
+import ae2d.picture (picture, at, turned, disc, rect, rgb)
 
 s = scene.scene_new(800, 600, 1.0)
-red = scene.scene_paint_solid(s, 255.0, 0.0, 0.0, 1.0)
-r = scene.scene_rect(s, 40.0, 40.0, 120.0, 80.0, 8.0, 8.0, red)
+picture(s) {
+    red = rgb(214, 58, 44)
+    at(160, 160) {
+        for (i = 0; i < 12; i++) { turned(i * 30) { rect(-2, -150, 4, 20, 2, red) } }
+        disc(11, red)
+    }
+}
 scene.scene_settle(s)
 // ae2d.draw fills a premultiplied RGBA8 buffer of yours from it, whole or
 // only where the scene says it changed; ae2d.gpu gives a GPU its instances.
 ```
+
+The blocks run once, as code: a loop is `for`, a choice is `if`. What they
+leave is the scene's records, the same ones the calls of `ae2d.scene` make,
+and either can be used on one scene. `ae2d/picture.ae` has all the words;
+`move` and `turn` change a place afterwards.
 
 `ae2d/scene.ae`'s header is the description of the format and is meant to be
 read in place of a design document. `ae2d/gpu.ae`'s is the same for the GPU
@@ -124,6 +134,7 @@ pin a commit.
 | `ae2d.blur` | A Gaussian blur of an RGBA8 buffer, two passes. | shadows and filters (`vg/raster/render_as_raster.ae`) |
 | `ae2d.pixmap` | The blurred picture behind a shape, and a picture with another's alpha. | both backends: `backdrop_blur`, `image_mask` |
 | `ae2d.scene` | A picture as records: what to draw, held as flat arrays that any number of consumers read. See below. | `vg.backend.records`; the consumers here |
+| `ae2d.picture` | A scene written as nested blocks: `picture`, `at`, `turned`, `disc`, `rect`, `rgb`. Each is a call or two of `ae2d.scene`. | new here |
 | `ae2d.draw` | A scene's records as pixels on the CPU, whole or only where the scene says it changed. | `vg.backend.records` |
 | `ae2d.batch` | A scene's items in the sequence and the runs a GPU draws them in, and rectangles and discs as instance records. | nothing: for a device with a pipeline a kind, which `ae2d.gpu`'s is not |
 | `ae2d.gpu` | A scene's records as what a GPU draws: instances, one quad each, tiles in two atlases, and nine operations asked of a device. Owns no GPU. See below. | `examples/gpuscene_demo` |

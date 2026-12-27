@@ -1,0 +1,128 @@
+// test_picture.ae — ae2d.picture's words against the ae2d.scene calls they
+// stand for: the same records, the same bytes drawn, and the same places
+// afterwards. And the places are the scene's: used again when it is emptied.
+
+import std.mem
+import ae2d.scene
+import ae2d.draw
+import ae2d.picture
+import ae2d.picture (picture, at, turned, placed, disc, ring, rect, rgb)
+
+extern exit(code: int)
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+
+const RAD = 0.0174532925199433
+var g_fail: int = 0
+
+ok(label: string, cond: bool) {
+    if cond { println("  PASS: ${label}") } else { println("  FAIL: ${label}"); g_fail = g_fail + 1 }
+}
+
+xf(s: ptr, parent: int, x: float, y: float, degrees: float, size: float) -> int {
+    c = cos(degrees * RAD) * size
+    n = sin(degrees * RAD) * size
+    return scene.scene_xf(s, parent, c, n, 0.0 - n, c, x, y)
+}
+
+// Both drawn whole, compared to the byte.
+same(a: ptr, b: ptr) -> bool {
+    scene.scene_settle(a)
+    scene.scene_settle(b)
+    da = draw.draw_new(200, 200)
+    db = draw.draw_new(200, 200)
+    draw.draw_scene(da, a)
+    draw.draw_scene(db, b)
+    r = mem.compare(draw.draw_pixels(da), draw.draw_pixels(db), 200 * 200 * 4) == 0
+    draw.draw_free(da)
+    draw.draw_free(db)
+    return r
+}
+
+// A function of the caller's that adds to the picture it is called in.
+twig(_ctx: ptr, depth: int) {
+    placed(_ctx, 0.0, -20.0, 25.0, 0.8) {
+        rect(-2.0, -20.0, 4.0, 20.0, 2.0, rgb(90.0, 60.0, 40.0))
+        if depth > 0 { twig(depth - 1) }
+    }
+}
+
+main() {
+    a = scene.scene_new(200, 200, 1.0)
+    red = 0
+    hand = null as ptr
+    picture(a) {
+        red = rgb(214.0, 58.0, 44.0)
+        at(100.0, 90.0) {
+            disc(40.0, rgb(250.0, 240.0, 200.0, 0.5))
+            for (i = 0; i < 12; i++) {
+                turned(i * 30.0) { if i % 3 == 0 { rect(-2.0, -60.0, 4.0, 14.0, 2.0, red) } else { disc(3.0, red) } }
+            }
+            hand = placed(5.0, 0.0, 48.0, 1.5) { rect(-3.0, -40.0, 6.0, 50.0, 3.0, red) }
+            ring(62.0, 3.0, red)
+        }
+        at(30.0, 190.0) { twig(4) }
+    }
+
+    b = scene.scene_new(200, 200, 1.0)
+    red2 = scene.scene_paint_solid(b, 214.0, 58.0, 44.0, 1.0)
+    face = xf(b, 0, 100.0, 90.0, 0.0, 1.0)
+    pale = scene.scene_paint_solid(b, 250.0, 240.0, 200.0, 0.5)
+    scene.scene_use_xf(b, face)
+    _d = scene.scene_disc(b, 0.0, 0.0, 40.0, pale)
+    for (i = 0; i < 12; i++) {
+        scene.scene_use_xf(b, xf(b, face, 0.0, 0.0, i * 30.0, 1.0))
+        if i % 3 == 0 { _r = scene.scene_rect(b, -2.0, -60.0, 2.0, -46.0, 2.0, 2.0, red2) } else { _o = scene.scene_disc(b, 0.0, 0.0, 3.0, red2) }
+    }
+    hand2 = xf(b, face, 5.0, 0.0, 48.0, 1.5)
+    scene.scene_use_xf(b, hand2)
+    _h = scene.scene_rect(b, -3.0, -40.0, 3.0, 10.0, 3.0, 3.0, red2)
+    scene.scene_use_xf(b, face)
+    _g = scene.scene_ring(b, 0.0, 0.0, 62.0, 3.0, red2)
+    up = xf(b, 0, 30.0, 190.0, 0.0, 1.0)
+    for (i = 0; i < 5; i++) {
+        up = xf(b, up, 0.0, -20.0, 25.0, 0.8)
+        scene.scene_use_xf(b, up)
+        _t = scene.scene_rect(b, -2.0, -20.0, 2.0, 0.0, 2.0, 2.0, scene.scene_paint_solid(b, 90.0, 60.0, 40.0, 1.0))
+    }
+    ok("the words give the shapes the calls give", scene.scene_count(a) == scene.scene_count(b) && scene.scene_count(a) == 20)
+    ok("and as many transforms, no more", scene.scene_xf_count(a) == scene.scene_xf_count(b))
+    ok("drawn, the same bytes", same(a, b))
+
+    picture.turn(hand, 200.0)
+    c = cos(200.0 * RAD) * 1.5
+    n = sin(200.0 * RAD) * 1.5
+    scene.scene_xf_set(b, hand2, c, n, 0.0 - n, c, 5.0, 0.0)
+    ok("a place turned keeps where it is and how big", same(a, b))
+    picture.move(hand, -10.0, 25.0)
+    scene.scene_xf_move(b, hand2, -10.0, 25.0)
+    ok("a place moved keeps its turn", same(a, b))
+    ok("place_xf is the scene's number for it", picture.place_xf(hand) == hand2)
+    scene.scene_paint_set_solid(a, red, 20.0, 90.0, 200.0, 1.0)
+    scene.scene_paint_set_solid(b, red2, 20.0, 90.0, 200.0, 1.0)
+    ok("a colour named once is changed once", same(a, b))
+
+    // Many blocks of places, then the same ones again.
+    first = scene.scene_place(a, 0)
+    scene.scene_clear(a)
+    again = picture(a) { }
+    far = null as ptr
+    for (round = 0; round < 3; round++) {
+        scene.scene_clear(a)
+        last = null as ptr
+        picture(a) {
+            for (i = 0; i < 1000; i++) { last = at(i * 1.0, 0.0) { disc(1.0, 0) } }
+        }
+        if round == 0 { far = last }
+        ok("a scene emptied and filled again uses its places again", last == far && picture.place_xf(last) == 1000)
+    }
+    ok("from the first", first != null && again == scene_first(a))
+    scene.scene_free(a)
+    scene.scene_free(b)
+    if g_fail > 0 { exit(1) }
+}
+
+scene_first(s: ptr) -> ptr {
+    scene.scene_clear(s)
+    return scene.scene_place(s, 0)
+}

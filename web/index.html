@@ -26,24 +26,25 @@ footer{margin-top:52px;padding-top:18px;border-top:1px solid var(--line);color:v
 <h2>The picture is the program</h2>
 <p>There is no drawing file and no second language. A loop draws sixty ticks, a condition makes every fifth one longer, and a mistake in a name does not compile. This picture was drawn by this code when this site was made; the build fails if the two ever differ.</p>
 <div class="pair"><img src="dial.png" width="320" height="320" alt="A dial with sixty ticks and a red hand">
-<pre id="dial">ink = scene.scene_paint_solid(s, 29.0, 33.0, 38.0, 1.0)
-red = scene.scene_paint_solid(s, 214.0, 58.0, 44.0, 1.0)
-face = scene.scene_xf(s, 0, 1.0, 0.0, 0.0, 1.0, 160.0, 160.0)
-
-<i>// sixty ticks, every fifth one long</i>
-for (i = 0; i &lt; 60; i++) {
-    scene.scene_use_xf(s, turned(s, face, i * 6.0))
-    reach = 8.0
-    if i % 5 == 0 { reach = 22.0 }
-    _tick = scene.scene_rect(s, -2.0, -150.0, 2.0, reach - 150.0, 2.0, 2.0, ink)
-}
-hand = turned(s, face, 48.0)
-scene.scene_use_xf(s, hand)
-_hand = scene.scene_rect(s, -4.0, -118.0, 4.0, 26.0, 4.0, 4.0, red)
-_hub = scene.scene_disc(s, 0.0, 0.0, 11.0, red)</pre></div>
-<p><code>turned</code> is a two-line function that makes a transform; the <a href="https://github.com/aether-lang-dev/ae2d/blob/main/tests/gallery/dial.ae" target="_blank" rel="noopener">whole program</a> is on GitHub.</p>
+<pre id="dial">picture(s) {
+    ink = rgb(29, 33, 38)
+    red = rgb(214, 58, 44)
+    at(160, 160) {
+        <i>// sixty ticks, every fifth one long</i>
+        for (i = 0; i &lt; 60; i++) {
+            reach = 8
+            if i % 5 == 0 { reach = 22 }
+            turned(i * 6) { rect(-2, -150, 4, reach, 2, ink) }
+        }
+        hand = turned(48) {
+            rect(-4, -118, 8, 144, 4, red)
+            disc(11, red)
+        }
+    }
+}</pre></div>
+<p>A shape goes where the block it is in goes. It reads like a list of what is there, and it is code: the <a href="https://github.com/aether-lang-dev/ae2d/blob/main/tests/gallery/dial.ae" target="_blank" rel="noopener">whole program</a> is on GitHub.</p>
 <p>For what a rule can do that a file cannot, see <a href="rules.html">a sunflower, a tree and a murmuration</a>.</p>
-<p>And it stays alive. Turning the hand afterwards is one call on <code>hand</code>; the sixty ticks are not touched, and only the part of the picture that changed is drawn again.</p>
+<p>And it stays alive. Afterwards <code>turn(hand, 90)</code> turns the hand; the sixty ticks are not touched, and only the part of the picture that changed is drawn again.</p>
 
 <h2>In a 3D world, with Ae3D</h2>
 <pre>import ae3d.scene2d
