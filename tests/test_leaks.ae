@@ -1,0 +1,89 @@
+// test_leaks.ae — what is made and freed leaves the heap as it was.
+//
+// A drawer keeps the closure that gives it glyph outlines, and a GPU
+// consumer the closure that is its device. Each is held in a `ptr`, which
+// owns nothing by itself, so freeing the holder, or giving it another
+// closure, has to give the kept one back.
+
+import std.mem
+import ae2d.draw
+import ae2d.gpu
+import ae2d.gpusoft
+import tests.made (glyphs_of)
+
+extern exit(code: int)
+
+var g_fail: int = 0
+
+// Rounds enough that one lost closure a round (32 bytes and its
+// environment) is far more than the count's own unevenness, which where the
+// allocator's figures are read (macOS, Linux) is a page or so.
+const ROUNDS: int = 2000
+
+flat(label: string, round: fn) {
+    for (i = 0; i < 50; i++) { round() }
+    // Under valgrind, and where the allocator keeps no figures, there is
+    // nothing to read: the rounds are run for the tool to watch.
+    if mem.heap_in_use() < 0 { println("  SKIP: ${label}: run, not counted"); return }
+    long h0 = mem.heap_in_use()
+    for (i = 0; i < ROUNDS; i++) { round() }
+    long grew = mem.heap_in_use() - h0
+    if grew < 16384 { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}: ${grew} bytes more after ${ROUNDS} rounds"); g_fail = g_fail + 1 }
+}
+
+// A source that captures, so there is an environment to give back too.
+_source(d: ptr, wide: float) {
+    draw.draw_glyph_source(d) callback |sink: ptr, face: ptr, gid: int, chords: int| {
+        draw.draw_glyph_point(sink, 0.0, 0.0)
+        draw.draw_glyph_point(sink, wide, 0.0)
+        draw.draw_glyph_point(sink, wide, 700.0)
+        draw.draw_glyph_contour(sink)
+    }
+}
+
+main() {
+    flat("a drawer", || {
+        d = draw.draw_new(32, 32)
+        draw.draw_free(d)
+    })
+    flat("a drawer given glyphs", || {
+        d = draw.draw_new(32, 32)
+        glyphs_of(d)
+        draw.draw_free(d)
+    })
+    flat("a drawer given glyphs by a closure that captures", || {
+        d = draw.draw_new(32, 32)
+        _source(d, 500.0)
+        draw.draw_free(d)
+    })
+    flat("a drawer given glyphs three times over", || {
+        d = draw.draw_new(32, 32)
+        _source(d, 500.0)
+        glyphs_of(d)
+        _source(d, 300.0)
+        draw.draw_free(d)
+    })
+    flat("a GPU consumer, its device and its glyphs", || {
+        g = gpu.gpu_new(32, 32)
+        sd = gpusoft.soft_attach(g)
+        glyphs_of(gpu.gpu_drawer(g))
+        gpu.gpu_free(g)
+        gpusoft.soft_free(sd)
+    })
+    flat("a GPU consumer given a second device", || {
+        g = gpu.gpu_new(32, 32)
+        one = gpusoft.soft_attach(g)
+        two = gpusoft.soft_attach(g)
+        gpu.gpu_free(g)
+        gpusoft.soft_free(one)
+        gpusoft.soft_free(two)
+    })
+
+    flat("an instance's layout, asked for", || {
+        gpu.gpu_layout() callback |name: string, floats: int, at: int| { _end = at + floats }
+    })
+
+    if g_fail > 0 { println("${g_fail} failed"); exit(1) }
+    println("all passed")
+}

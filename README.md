@@ -327,6 +327,8 @@ there says so.
   without its paint, a clip's texel off by one, a layer's opacity ignored,
   an atlas emptied before what waited was drawn, the shader's curve moved a
   tenth of a pixel, its clip not applied) each fail it or `gl_check`.
+- `tests/test_leaks.ae`: drawers and GPU consumers made, given closures (once
+  and again) and freed leave the heap as it was.
 - `tests/gl/run.sh`: `ae2d.gl` on this machine's OpenGL with no
   window (CGL, or EGL without a display), against the device in memory and
   the CPU. `ci.sh` runs it and prints the driver it ran on, or SKIP and why.
