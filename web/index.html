@@ -63,7 +63,7 @@ _on = scene2d.screen(page, table)    <i>// on a model, as its own light; or pain
 hit, x, y = scene2d.point(page, corner, across, down, eye, look)
 if hit { scene.scene_xf_move(s, marker, x, y) }
 _drew = scene2d.refresh(page)        <i>// a frame in which nothing changed draws and sends nothing</i></pre>
-<p><code>ae3d.scene2d</code> is on a branch of Ae3D, proposed and not merged.</p>
+<p><code>ae3d.scene2d</code> is part of Ae3D: <a href="https://github.com/aether-lang-dev/ae3d/blob/main/docs/scene2d.md" target="_blank" rel="noopener">docs/scene2d.md</a> describes it.</p>
 
 <h2>What you get</h2>
 <dl>
@@ -86,7 +86,7 @@ _drew = scene2d.refresh(page)        <i>// a frame in which nothing changed draw
 
 <h2>What is missing</h2>
 <ul>
-<li><b>Text</b> needs glyph outlines from the caller. Ae3D's branch does not supply them yet.</li>
+<li><b>Text</b> needs glyph outlines from the caller. Ae3D does not supply them yet.</li>
 <li><b>A Vulkan device.</b> A scene can also go to a GPU as instances and tiles, through nine operations. OpenGL has them; Vulkan does not, so on Ae3D pages are drawn on the CPU and uploaded whole when they change.</li>
 <li><b>A frozen format.</b> The records are a proposal, built and measured. This is the time to say what an engine needs of them: <a href="https://github.com/aether-lang-dev/ae2d/blob/main/ae2d/scene.ae" target="_blank" rel="noopener">ae2d/scene.ae</a> describes them.</li>
 </ul>
