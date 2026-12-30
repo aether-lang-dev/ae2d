@@ -45,6 +45,26 @@ and either can be used on one scene. `ae2d/picture.ae` has all the words;
 `move` and `turn` change a place afterwards. `ae2d.picture` needs
 Aether 0.1038.0.
 
+A group can have a name, and be found by it when the picture is long built:
+
+```aether
+picture(s) {
+    named("Bridge") {
+        named("Cables") { rect(0, 0, 200, 2, 1, grey) }
+        named("Road") { rect(0, 60, 200, 8, 0, grey) }
+    }
+}
+cables = find(s, "Cables")            // null when there is none
+move(cables, 0, 12)                   // 12 down; what is in it goes along
+show(find(s, "Bridge"), false)        // all of it gone, and back with true
+```
+
+A scene made with plain calls names a transform with `scene_name`, and a
+picture baked into source keeps its names. A group's shapes have its id
+(`scene_item_id`) where they are given none of their own, so any consumer can
+tell one group from another. Names are kept beside the records and are no
+part of the format.
+
 `ae2d/scene.ae`'s header is the description of the format and is meant to be
 read in place of a design document. `ae2d/gpu.ae`'s is the same for the GPU
 consumer and the nine operations it asks of a device.
@@ -135,7 +155,7 @@ pin a commit.
 | `ae2d.blur` | A Gaussian blur of an RGBA8 buffer, two passes. | shadows and filters (`vg/raster/render_as_raster.ae`) |
 | `ae2d.pixmap` | The blurred picture behind a shape, and a picture with another's alpha. | both backends: `backdrop_blur`, `image_mask` |
 | `ae2d.scene` | A picture as records: what to draw, held as flat arrays that any number of consumers read. See below. | `vg.backend.records`; the consumers here |
-| `ae2d.picture` | A scene written as nested blocks: `picture`, `at`, `turned`, `disc`, `rect`, `rgb`. Each is a call or two of `ae2d.scene`. | new here |
+| `ae2d.picture` | A scene written as nested blocks: `picture`, `at`, `turned`, `named`, `disc`, `rect`, `rgb`. Each is a call or two of `ae2d.scene`. | new here |
 | `ae2d.draw` | A scene's records as pixels on the CPU, whole or only where the scene says it changed. | `vg.backend.records` |
 | `ae2d.batch` | A scene's items in the sequence and the runs a GPU draws them in, and rectangles and discs as instance records. | nothing: for a device with a pipeline a kind, which `ae2d.gpu`'s is not |
 | `ae2d.gpu` | A scene's records as what a GPU draws: instances, one quad each, tiles in two atlases, and nine operations asked of a device. Owns no GPU. See below. | `examples/gpuscene_demo` |
@@ -164,9 +184,9 @@ whole description; it is meant to be read in place of a design document.
 |---|---|---|
 | fast | Flat arrays read in sequence; a change is a number written, and `scene_settle` finds what it touched in one pass. | A settle after any change reads every item (10,000: 0.14 ms on the Mac). |
 | correct | The CPU consumer is held to `vg.backend.pixels` byte for byte on every reference scene and over generated ones, and drawing by damage or by order to drawing whole. | Geometry is 64-bit, as the rasteriser's is, so that it can be: twice the bytes of 32-bit. |
-| queryable | `scene_at` (the item under a point, by its shape), `scene_in` (a rectangle), `scene_find`, `scene_id_box`. | No index but the order grid: a lookup reads every box (10,000 items: 3 µs). |
+| queryable | `scene_at` (the item under a point, by its shape), `scene_in` (a rectangle), `scene_find`, `scene_id_box`; `scene_named` (a group by its name), `scene_xf_name` (the group an item is in). | No index but the order grid: a lookup reads every box (10,000 items: 3 µs). |
 | low RAM | 64 bytes an item; a plain colour is 56 bytes, shared by `scene_color`; a path filled and stroked is stored once. | A rebuilt scene keeps two frames of items (not of geometry) to match them. |
-| changeable | Transforms are slots with parents: a group moves by one write. Paints, a layer's opacity, a rectangle's sides, hide and remove likewise. | An item cannot yet be put between two others of a kept scene; a rebuilt one can have anything. |
+| changeable | Transforms are slots with parents: a group moves by one write. Paints, a layer's opacity, a rectangle's sides, hide and remove likewise; `scene_xf_hide` hides a group. | An item cannot yet be put between two others of a kept scene; a rebuilt one can have anything. |
 | CPU and GPU | Items that share an order touch no pixel in common, so they can go to threads or into one draw call. Indexes, not pointers; fixed strides; `batch` gives runs and instances. | Curves are flattened by whoever makes the scene, for the size it is drawn at. |
 | several consumers | A consumer needs the accessors and nothing else. Three are here. | Each says what it could not do (`draw_skipped`); the format does not promise every consumer does everything. |
 | room to grow | Kinds from `HOST` up are the caller's, stepped over by consumers that do not know them; a path says its `form`. | None yet taken up. |
@@ -311,6 +331,8 @@ there says so.
   blit and a scaled picture.
 - `tests/test_damage.ae`: frames the same, changed in one step, a
   step fewer, a step more, steps with no box, the numbers themselves.
+- `tests/test_names.ae`: groups with names, found, moved, hidden, and built
+  again. `tests/scenecode`: a baked picture keeps them.
 - `tests/test_blur.ae`: the kernel and the blur of small pictures.
 - `tests/test_scene.ae`: boxes, orders and transforms inside
   transforms worked out by hand; the item under a point; 60 scenes from

@@ -69,6 +69,23 @@ main() {
     blank = mem.get_byte_unchecked(p2, (5 * (w * 2 + 20) + 5) * 4 + 3)
     check("and nothing outside it (alpha ${blank} at the corner)", blank == 0)
 
+    // Its groups' names, in this scene and in one with two of the picture.
+    hill = scene.scene_named(s2, "A \"hill\" \\ \${it}", under)
+    check("a group is found by its name, quotes and all", hill > under && scene.scene_name_count(s2) == 2)
+    last = scene.scene_count(s2) - 1
+    long made = scene.scene_item_id(s2, last)
+    check("an item with no id has its group's", made < 0 && made == scene.scene_name_id(s2, scene.scene_xf_name(s2, hill)))
+    aside = scene.scene_xf(s2, 0, 0.5, 0.0, 0.0, 0.5, 0.0, 0.0)
+    baked_sample.baked_sample(s2, aside)
+    other = scene.scene_named(s2, "A \"hill\" \\ \${it}", aside)
+    check("each of two has its own", other > hill && scene.scene_item_id(s2, scene.scene_count(s2) - 1) != made)
+    away = scene.scene_named(s2, "Away", under)
+    check("a hidden group is hidden, its id kept", scene.scene_xf_hidden(s2, away) && scene.scene_name_id(s2, scene.scene_xf_name(s2, away)) == 77 && scene.scene_find(s2, 77, 0) >= 0)
+    scene.scene_xf_hide(s2, away, 0)
+    draw.draw_scene(d2, s2)
+    r3 = mem.get_byte_unchecked(p2, ((60 * 2 + 20) * (w * 2 + 20) + 60 * 2 + 20) * 4)
+    check("and shown, it is there (red ${r3})", r3 >= 18 && r3 <= 22)
+
     if failed > 0 { println("scenecode: ${failed} failed"); exit(1) }
     println("scenecode: all passed")
 }

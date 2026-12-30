@@ -1,0 +1,159 @@
+// test_names.ae — groups with names: found, moved, hidden and shown, the ids
+// their items have, and a scene emptied and built again.
+
+import std.mem
+import ae2d.scene
+import ae2d.draw
+import ae2d.scenedump
+import std.string
+import ae2d.picture
+import ae2d.picture (picture, at, named, find, show, disc, rect, rgb, turned)
+
+extern exit(code: int)
+
+var g_fail: int = 0
+
+ok(label: string, cond: bool) {
+    if cond { println("  PASS: ${label}") } else { println("  FAIL: ${label}"); g_fail = g_fail + 1 }
+}
+
+const N = 120
+
+// Drawn whole.
+whole(s: ptr) -> ptr {
+    d = draw.draw_new(N, N)
+    scene.scene_settle(s)
+    draw.draw_scene(d, s)
+    return d
+}
+
+red_at(s: ptr, x: int, y: int) -> int {
+    d = whole(s)
+    r = mem.get_byte(draw.draw_pixels(d), (y * N + x) * 4)
+    draw.draw_free(d)
+    return r
+}
+
+// Four squares: the ground's, the bridge's, its cables', its road's. Each is
+// 20 a side and its red says which.
+bridge(s: ptr) {
+    picture(s) {
+        rect(0, 0, 20, 20, 0, rgb(50, 0, 0))
+        named("Bridge") {
+            rect(30, 0, 20, 20, 0, rgb(100, 0, 0))
+            named("Cables") { at(60, 0) { turned(90) { rect(0, -20, 20, 20, 0, rgb(150, 0, 0)) } } }
+            named("Road") { rect(90, 0, 20, 20, 0, rgb(200, 0, 0)) }
+        }
+    }
+}
+
+reds(s: ptr) -> string { return "${red_at(s, 10, 10)} ${red_at(s, 40, 10)} ${red_at(s, 70, 10)} ${red_at(s, 100, 10)}" }
+
+main() {
+    s = scene.scene_new(N, N, 1.0)
+    bridge(s)
+    ok("as written (${reds(s)})", reds(s) == "50 100 150 200")
+
+    println("ids")
+    long loose = scene.scene_item_id(s, 0)
+    long b = scene.scene_item_id(s, 1)
+    long c = scene.scene_item_id(s, 2)
+    long r = scene.scene_item_id(s, 3)
+    ok("what is in no group has none", loose == 0)
+    ok("each group's items have its own, the innermost's", b != 0 && c != 0 && r != 0 && b != c && c != r && b != r)
+    k = scene.scene_xf_name(s, scene.scene_item_xf(s, 2))
+    ok("an item's group, by name", scene.scene_name_at(s, k) == "Cables" && scene.scene_name_id(s, k) == c)
+    x0, y0, x1, y1 = scene.scene_id_box(s, c)
+    // (a turned shape's box has a pixel or two to spare)
+    ok("a group's box (${x0} ${y0} ${x1} ${y1})", x0 >= 57 && x0 <= 60 && y0 == 0 && x1 >= 80 && x1 <= 83 && y1 >= 20 && y1 <= 23)
+
+    println("found and moved")
+    cables = find(s, "Cables")
+    ok("found, and the same place each time", cables != null && find(s, "Cables") == cables)
+    ok("a name there is not", find(s, "Tower") == null && scene.scene_named(s, "Tower") == -1)
+    ok("inside a place", find(s, "Cables", find(s, "Bridge")) == cables && find(s, "Cables", find(s, "Road")) == null)
+    scene.scene_damage_clear(s)
+    picture.move(cables, 0, 40)
+    scene.scene_settle(s)
+    n = scene.scene_damage_count(s)
+    ok("moved, only its own places are to be drawn again (${n})", scene.scene_damage_all(s) == 0 && n == 2)
+    ok("gone from there, and there where it went", reds(s) == "50 100 0 200" && red_at(s, 70, 50) == 150)
+    picture.move(find(s, "Bridge"), 0, 60)
+    ok("the group it is in takes it along", red_at(s, 70, 110) == 150 && red_at(s, 40, 70) == 100)
+    picture.move(find(s, "Bridge"), 0, 0)
+    picture.move(cables, 0, 0)
+
+    println("hidden")
+    scene.scene_settle(s)
+    scene.scene_damage_clear(s)
+    show(cables, false)
+    ok("a group", reds(s) == "50 100 0 200" && scene.scene_damage_count(s) == 1)
+    show(find(s, "Bridge"), false)
+    ok("the one it is in", reds(s) == "50 0 0 0")
+    show(cables, true)
+    ok("shown inside one that is hidden, it is not seen", reds(s) == "50 0 0 0" && scene.scene_xf_hidden(s, picture.place_xf(cables)))
+    show(cables, false)
+    show(find(s, "Bridge"), true)
+    ok("and hidden inside one that is shown, it stays so", reds(s) == "50 100 0 200")
+    show(cables, true)
+    scene.scene_hide(s, 3, 1)
+    show(find(s, "Road"), false)
+    show(find(s, "Road"), true)
+    ok("an item hidden by itself stays so when its group is shown", reds(s) == "50 100 150 0" && scene.scene_item_hidden(s, 3))
+    show(find(s, "Road"), false)
+    scene.scene_hide(s, 3, 0)
+    ok("and one shown by itself waits for its group", reds(s) == "50 100 150 0")
+    scene.scene_use_xf(s, picture.place_xf(find(s, "Road")))
+    late = scene.scene_rect(s, 90.0, 0.0, 110.0, 20.0, 0.0, 0.0, 0)
+    ok("so does an item given later", red_at(s, 100, 10) == 0 && scene.scene_item_id(s, late) == r)
+    ok("the dump says so", string.contains(scenedump.scene_dump(s), "group Road") == 1)
+    show(find(s, "Road"), true)
+    ok("all shown (${reds(s)})", reds(s) == "50 100 150 50")
+
+    println("a layer in a hidden group")
+    scene.scene_clear(s)
+    ok("a scene emptied has no names", scene.scene_name_count(s) == 0 && find(s, "Road") == null)
+    g = scene.scene_xf(s, 0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    _g = scene.scene_name(s, g, "Glass", 9)
+    ink = scene.scene_paint_solid(s, 200.0, 0.0, 0.0, 1.0)
+    scene.scene_use_xf(s, g)
+    _l = scene.scene_layer_begin(s)
+    _r = scene.scene_rect(s, 0.0, 0.0, 20.0, 20.0, 0.0, 0.0, ink)
+    _e = scene.scene_layer_end(s, 0.5)
+    ok("an id given with the name is its items'", scene.scene_find(s, 9, 0) == 0 && scene.scene_item_id(s, 1) == 9)
+    scene.scene_id(s, 4)
+    own = scene.scene_rect(s, 40.0, 0.0, 60.0, 20.0, 0.0, 0.0, ink)
+    ok("an item's own id is before its group's", scene.scene_item_id(s, own) == 4)
+    ok("half seen", red_at(s, 10, 10) == 100)
+    scene.scene_xf_hide(s, g, 1)
+    ok("hidden, layer and all", red_at(s, 10, 10) == 0 && red_at(s, 50, 10) == 0)
+    scene.scene_xf_hide(s, g, 0)
+    ok("shown again", red_at(s, 10, 10) == 100 && red_at(s, 50, 10) == 200)
+    ok("nothing to name", scene.scene_name(s, 0, "all") == 0 && scene.scene_name(s, 99, "none") == 0)
+    _again = scene.scene_name(s, g, "Pane")
+    ok("another name in the first's place", scene.scene_named(s, "Glass") == -1 && scene.scene_named(s, "Pane") == g && scene.scene_name_count(s) == 1)
+
+    println("rebuilt")
+    scene.scene_clear(s)
+    for (round = 0; round < 3; round++) {
+        scene.scene_rebuild_begin(s)
+        bridge(s)
+        if round == 2 { picture.move(find(s, "Cables"), 0, 40) }
+        scene.scene_rebuild_end(s)
+        if round == 1 { ok("the same again has the same ids, and is no damage", scene.scene_item_id(s, 2) == c && scene.scene_damage_count(s) == 0) }
+        if round == 2 { ok("one group moved is damaged alone", scene.scene_damage_all(s) == 0 && scene.scene_damage_count(s) == 2) }
+        d = whole(s)
+        draw.draw_free(d)
+        scene.scene_damage_clear(s)
+    }
+
+    println("many of one name")
+    scene.scene_clear(s)
+    picture(s) { for (i = 0; i < 500; i++) { named("Leaf") { disc(1, 0) } } }
+    twice = 0
+    for (i = 1; i < 500; i++) { if scene.scene_find(s, scene.scene_item_id(s, i), 0) != i { twice = twice + 1 } }
+    ok("each has an id of its own (${twice} do not)", twice == 0 && scene.scene_name_count(s) == 500)
+    ok("the first is the one found", scene.scene_named(s, "Leaf") == scene.scene_name_xf(s, 0))
+    scene.scene_free(s)
+    if g_fail > 0 { exit(1) }
+}

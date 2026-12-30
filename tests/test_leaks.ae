@@ -8,6 +8,7 @@
 import std.mem
 import ae2d.draw
 import ae2d.gpu
+import ae2d.scene
 import ae2d.gpusoft
 import tests.made (glyphs_of)
 
@@ -82,6 +83,21 @@ main() {
 
     flat("an instance's layout, asked for", || {
         gpu.gpu_layout() callback |name: string, floats: int, at: int| { _end = at + floats }
+    })
+
+    flat("a scene with named groups, one renamed, one hidden, emptied and filled again", || {
+        s = scene.scene_new(32, 32, 1.0)
+        for (k = 0; k < 2; k++) {
+            scene.scene_clear(s)
+            for (i = 0; i < 12; i++) {
+                g = scene.scene_xf(s, 0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+                _n = scene.scene_name(s, g, "group ${i}")
+            }
+            _m = scene.scene_name(s, 1, "another")
+            scene.scene_xf_hide(s, 2, 1)
+            _w = scene.scene_name_at(s, scene.scene_xf_name(s, scene.scene_named(s, "group 7")))
+        }
+        scene.scene_free(s)
     })
 
     if g_fail > 0 { println("${g_fail} failed"); exit(1) }

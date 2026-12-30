@@ -1,7 +1,8 @@
 // tests/scenecode/sample.ae — a scene with one of everything ae2d.scenecode
 // carries: nested transforms, plain colours and both gradients, a clip, a
 // path filled and stroked from one geometry, a rectangle, a disc, a ring, a
-// layer at half opacity, a hidden item. Built by the baker and by nothing
+// layer at half opacity, a hidden item, groups with names (one with an id of
+// its own, one hidden). Built by the baker and by nothing
 // else; the checker builds the baked module instead.
 
 exports ( W, H, build )
@@ -14,6 +15,9 @@ const H: int = 180
 build(s: ptr) {
     outer = scene.scene_xf(s, 0, 1.0, 0.0, 0.0, 1.0, 12.0, 10.0)
     turned = scene.scene_xf(s, outer, 0.9, 0.2, -0.2, 0.9, 30.0, 6.0)
+    _n1 = scene.scene_name(s, turned, "A \"hill\" \\ \${it}")
+    away = scene.scene_xf(s, outer, 1.0, 0.0, 0.0, 1.0, 40.0, 40.0)
+    _n2 = scene.scene_name(s, away, "Away", 77)
     ink = scene.scene_paint_solid(s, 20.0, 30.0, 60.0, 1.0)
     red = scene.scene_paint_solid(s, 230.0, 60.0, 50.0, 0.75)
     sky = scene.scene_paint_linear(s, 0.0, 0.0, 200.0, 0.0, 0)
@@ -62,5 +66,11 @@ build(s: ptr) {
     _e = scene.scene_layer_end(s, 0.5)
     hidden = scene.scene_rect(s, 5.0, 5.0, 60.0, 30.0, 0.0, 0.0, ink)
     scene.scene_hide(s, hidden, 1)
+    scene.scene_id(s, 0)
+    scene.scene_use_xf(s, away)
+    _a = scene.scene_rect(s, 0.0, 0.0, 60.0, 30.0, 0.0, 0.0, ink)
+    scene.scene_use_xf(s, turned)
+    _t = scene.scene_disc(s, 60.0, 65.0, 6.0, ink)
+    scene.scene_xf_hide(s, away, 1)
     scene.scene_use_xf(s, 0)
 }
