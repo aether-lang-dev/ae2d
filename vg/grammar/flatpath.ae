@@ -568,7 +568,6 @@ _dash_sub(p: *FlatPath, from: int, to: int, seeded: int, sx: float, sy: float, c
     began_on = on
     begin = out.n                                  // this sub-path's first float
     first_end = -1                                 // where its first piece ends
-    last_start = -1                                // where its last piece starts
     pieces = 0
 
     ax = sx; ay = sy
@@ -577,7 +576,6 @@ _dash_sub(p: *FlatPath, from: int, to: int, seeded: int, sx: float, sy: float, c
     if on == 1 {
         _grow_put(out, FLAT_MARK, 0.0)
         _grow_put(out, ax, ay)
-        last_start = begin
         pieces = 1
     }
     more = 1
@@ -613,7 +611,6 @@ _dash_sub(p: *FlatPath, from: int, to: int, seeded: int, sx: float, sy: float, c
                 if first_end < 0 { first_end = out.n }
                 on = 0
             } else {
-                last_start = out.n
                 _grow_put(out, FLAT_MARK, 0.0)
                 _grow_put(out, cx, cy)
                 pieces = pieces + 1

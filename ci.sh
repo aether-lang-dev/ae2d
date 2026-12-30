@@ -59,6 +59,14 @@ for t in tests/test_*.ae vg/test/test_*.ae; do
     grep -q "^  OK" "$line" 2>/dev/null || FAIL=$((FAIL + 1))
 done
 
+# Not a warning from ae2d's or vg's own code (the tests' may): a program built
+# on them may have a CI that takes any warning for a failure, as Ae3D's does.
+if grep -hA1 '^warning\[' build/test_*.log | grep -E -- '--> (.*/)?(ae2d|vg)/[^ ]*\.ae:' | grep -v '/test/' | sort -u | grep .; then
+    echo "  FAIL the compiler warns about the lines above"; FAIL=$((FAIL + 1))
+else
+    echo "  OK   no compiler warnings from ae2d or vg"
+fi
+
 # vg's rasteriser draws its reference scenes to the same bytes whatever the
 # machine, the compiler or the optimisation level (trace_pixels.golden), and
 # with no more work than it is known to need (budget_pixels.golden).

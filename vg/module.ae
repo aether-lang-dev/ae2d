@@ -2597,21 +2597,21 @@ sync_attrs_from_geo(a: ptr, el: ptr, kind: int) {
     g2 = element.element_geo2(el)
     g3 = element.element_geo3(el)
     if kind == 0 {
-        ig0 = map.put(a, "cx", string.from_float(g0))
-        ig1 = map.put(a, "cy", string.from_float(g1))
-        ig2 = map.put(a, "r",  string.from_float(g2))
+        _ig0 = map.put(a, "cx", string.from_float(g0))
+        _ig1 = map.put(a, "cy", string.from_float(g1))
+        _ig2 = map.put(a, "r",  string.from_float(g2))
     }
     if kind == 1 || kind == 7 || kind == 8 {
-        ig0 = map.put(a, "x",      string.from_float(g0))
-        ig1 = map.put(a, "y",      string.from_float(g1))
-        ig2 = map.put(a, "width",  string.from_float(g2))
-        ig3 = map.put(a, "height", string.from_float(g3))
+        _ig0 = map.put(a, "x",      string.from_float(g0))
+        _ig1 = map.put(a, "y",      string.from_float(g1))
+        _ig2 = map.put(a, "width",  string.from_float(g2))
+        _ig3 = map.put(a, "height", string.from_float(g3))
     }
     if kind == 2 {
-        ig0 = map.put(a, "x1", string.from_float(g0))
-        ig1 = map.put(a, "y1", string.from_float(g1))
-        ig2 = map.put(a, "x2", string.from_float(g2))
-        ig3 = map.put(a, "y2", string.from_float(g3))
+        _ig0 = map.put(a, "x1", string.from_float(g0))
+        _ig1 = map.put(a, "y1", string.from_float(g1))
+        _ig2 = map.put(a, "x2", string.from_float(g2))
+        _ig3 = map.put(a, "y2", string.from_float(g3))
     }
 }
 
