@@ -119,6 +119,11 @@ from a formula, each printed beside what it drew. It uses the package as it is.
 
 ## AeVG: drawing written as SVG is written
 
+**The shapes of SVG, with loops and ifs, compiled.**
+
+It reads like a declaration, as SVG does, but it is Aether code: a `for` draws
+the 24 ticks of a dial, and an `if` decides their colour.
+
 `vg/` is a layer over ae2d: shapes in groups, with their colours, gradients,
 clips, filters, text, bindings, animation and clicks said in their blocks.
 
