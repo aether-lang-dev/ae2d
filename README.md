@@ -138,8 +138,8 @@ frame(off) {
 rgba = pixels(off)                    // and input_pointer(off, x, y, down) for the clicks
 ```
 
-It draws to pixels (`vg.offscreen`), or into an ae2d scene
-(`vg.backend.records`), which any consumer of one then draws. It reads SVG
+It draws to pixels (`pixels(off)`), or into an ae2d scene of the program's
+(`into(off, scene)`), which any consumer of one then draws: the same bytes. It reads SVG
 (`vg.icon_open`, `vg.svg.loader`) and writes one as AeVG source
 (`vg.svg.transpiler`).
 

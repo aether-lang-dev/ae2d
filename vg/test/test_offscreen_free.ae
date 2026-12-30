@@ -5,9 +5,10 @@
 import std.mem
 import std.string
 import vg
+import ae2d.scene
 import vg (rect, circle, path, text, g, defs, fill, stroke, opacity, transform, on_click, on_hover,
            bind_fill, bind_opacity, visible_when, tooltip, cursor, shadow, animate)
-import vg.offscreen (offscreen, offscreen_free, offscreen_scene, frame, pixels, pixels_premultiplied, pixel_at,
+import vg.offscreen (offscreen, offscreen_free, offscreen_scene, frame, pixels, pixels_premultiplied, pixel_at, into,
                      draw_list, draw_list_text_as_paths, draw_op_count, input_pointer, input_key, on_key)
 
 extern exit(code: int)
@@ -66,6 +67,15 @@ main() {
         off = offscreen(64, 48)
         busy(off, k)
         offscreen_free(off)
+    })
+    flat("a scene put in an ae2d scene, twice", |k: int| {
+        off = offscreen(64, 48)
+        busy(off, k)
+        sc = scene.scene_new(64, 48, 1.0)
+        into(off, sc)
+        into(off, sc)
+        offscreen_free(off)
+        scene.scene_free(sc)
     })
     flat("a scene drawn to pixels, straight and premultiplied", |k: int| {
         off = offscreen(64, 48)

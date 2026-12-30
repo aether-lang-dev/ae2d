@@ -1,0 +1,76 @@
+// test_into.ae: an offscreen surface written into an ae2d scene of the host's
+// (vg.offscreen's into) is the picture its own pixels are; a frame that
+// changes nothing damages nothing, and one shape's change damages that; its
+// clicks are heard with no pixels ever drawn.
+
+import vg
+import vg (rect, circle, path, text, g, fill, stroke, opacity, transform, on_click, bind_fill)
+import vg.offscreen (offscreen, offscreen_free, frame, into, pixels_premultiplied, input_pointer)
+import vg.backend.records
+import ae2d.scene
+import ae2d.draw
+import std.mem
+
+extern exit(code: int)
+
+var g_fail: int = 0
+var g_hits: int = 0
+
+ok(label: string, cond: bool) {
+    if cond { println("  PASS: ${label}") } else { println("  FAIL: ${label}"); g_fail = g_fail + 1 }
+}
+
+page(off: ptr) {
+    frame(off) {
+        rect(0, 0, 200, 120) { fill("#20304a") }
+        g() {
+            transform("translate(20 20) rotate(10)")
+            opacity(0.7)
+            rect(0, 0, 60, 40) { fill("#ff8800"); stroke("#ffffff", 3); on_click() callback |x: float, y: float| { g_hits = g_hits + 1 } }
+            circle(40, 30, 20) { fill("#0088ff") }
+        }
+        circle(150, 40, 20) {
+            fill("#ff0000")
+            bind_fill() callback { if g_hits > 0 { return "#00ff00" }; return "#ff0000" }
+        }
+        text(20, 100, "Into a scene") { fill("#fff") }
+    }
+}
+
+main() {
+    off = offscreen(200, 120)
+    page(off)
+    sc = scene.scene_new(200, 120, 1.0)
+    dr = draw.draw_new(200, 120)
+    records.records_glyphs(dr)
+
+    into(off, sc)
+    _k = draw.draw_damage(dr, sc)
+    scene.scene_damage_clear(sc)
+    ok("something was drawn", draw.draw_skipped(dr) == 0 && mem.get_byte(draw.draw_pixels(dr), 3) == 255)
+    ok("the same bytes as its own pixels", mem.compare(draw.draw_pixels(dr), pixels_premultiplied(off), 200 * 120 * 4) == 0)
+
+    into(off, sc)
+    ok("the same frame again: no damage", draw.draw_damage(dr, sc) == draw.NONE)
+    scene.scene_damage_clear(sc)
+
+    input_pointer(off, 45, 45, 1)
+    input_pointer(off, 45, 45, 0)
+    ok("a click is heard", g_hits == 1)
+    into(off, sc)
+    ok("what it changed is part of the page", draw.draw_damage(dr, sc) == draw.PART)
+    at = (40 * 200 + 150) * 4
+    ok("and is drawn", mem.get_byte(draw.draw_pixels(dr), at) == 0 && mem.get_byte(draw.draw_pixels(dr), at + 1) == 255)
+    ok("still the same bytes", mem.compare(draw.draw_pixels(dr), pixels_premultiplied(off), 200 * 120 * 4) == 0)
+
+    // Another scene, and a surface that goes before the scene does.
+    two = scene.scene_new(200, 120, 1.0)
+    into(off, two)
+    ok("another scene is written too", scene.scene_at(two, 150, 40) >= 0)
+    offscreen_free(off)
+    ok("the scenes are the host's still", scene.scene_at(sc, 150, 40) >= 0 && scene.scene_at(two, 150, 40) >= 0)
+    scene.scene_free(two)
+    scene.scene_free(sc)
+    draw.draw_free(dr)
+    if g_fail > 0 { exit(1) }
+}

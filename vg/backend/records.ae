@@ -31,7 +31,7 @@
 //   everything.
 
 exports (
-    records_backend_new, records_free, records_scene, records_drawer, records_set_scale, records_scale,
+    records_backend_new, records_backend_on, records_free, records_scene, records_drawer, records_set_scale, records_scale,
     records_begin, records_end, records_draw, records_pixels, records_width, records_height, records_glyphs
 )
 
@@ -85,7 +85,7 @@ struct RecBackend {
     w: int
     h: int
     sc: ptr          // ae2d.scene
-    dr: ptr          // ae2d.draw
+    dr: ptr          // ae2d.draw; null over a scene of the caller's (records_backend_on)
     disp: ptr        // the dispatch table this is behind (whose shape an op is)
     s: float         // device pixels to a unit of the ops
     pts: ptr         // floatarr: a parsed polyline (x, y pairs)
@@ -100,11 +100,22 @@ struct RecBackend {
 }
 
 records_backend_new(w: int, h: int) -> ptr {
+    dr = draw.draw_new(w, h)
+    records_glyphs(dr)
+    return _backend(scene.scene_new(w, h, 1.0), dr, w, h)
+}
+
+// The same over an ae2d scene of the caller's: the ops become its items, and
+// whoever has the scene draws it (records_draw and records_pixels have nothing
+// here). It is not freed with the backend.
+records_backend_on(sc: @keep ptr, w: int, h: int) -> ptr { return _backend(sc, null, w, h) }
+
+_backend(sc: @keep ptr, dr: @keep ptr, w: int, h: int) -> ptr {
     b = malloc(sizeof(RecBackend)) as *RecBackend
     b.w = w
     b.h = h
-    b.sc = scene.scene_new(w, h, 1.0)
-    b.dr = draw.draw_new(w, h)
+    b.sc = sc
+    b.dr = dr
     b.s = 1.0
     b.pts, _e1 = floatarr.new(1024)
     b.subs, _e2 = floatarr.new(96)
@@ -115,7 +126,6 @@ records_backend_new(w: int, h: int) -> ptr {
     b.n_groups = 0
     b.faces = malloc(GLYPH_FACES * 8)
     b.n_faces = 0
-    records_glyphs(b.dr)
     d = dispatch.backend_make(b) callback |be: ptr, op: int, opts: ptr| {
         return _op(be, op, opts)
     }
@@ -129,16 +139,19 @@ records_backend_new(w: int, h: int) -> ptr {
 
 _rb(d: ptr) -> *RecBackend { return dispatch.backend_self(d) as *RecBackend }
 
+// All of it, `d` too: nobody has it after.
 records_free(d: ptr) {
     b = _rb(d)
-    scene.scene_free(b.sc)
-    draw.draw_free(b.dr)
+    if b.dr != null {
+        scene.scene_free(b.sc)
+        draw.draw_free(b.dr)
+    }
     floatarr.floatarr_free(b.pts)
     floatarr.floatarr_free(b.subs)
     free(b.clips)
     free(b.faces)
-    b.sc = null
-    b.dr = null
+    free(b as ptr)
+    dispatch.backend_free(d)
 }
 
 // The scene the ops become, for any other consumer of it, and the one that
@@ -169,13 +182,14 @@ records_end(d: ptr) {
 // Draw what the frame changed: draw.NONE, PART or ALL.
 records_draw(d: ptr) -> int {
     b = _rb(d)
+    if b.dr == null { return draw.NONE }
     kind = draw.draw_damage(b.dr, b.sc)
     scene.scene_damage_clear(b.sc)
     return kind
 }
 
 // The picture: premultiplied RGBA8, w*h*4 bytes, rows top down. Borrowed.
-records_pixels(d: ptr) -> ptr { b = _rb(d); return draw.draw_pixels(b.dr) }
+records_pixels(d: ptr) -> ptr { b = _rb(d); if b.dr == null { return null }; return draw.draw_pixels(b.dr) }
 
 // ─── opts (as pixels.ae reads them) ──────────────────────────────
 
