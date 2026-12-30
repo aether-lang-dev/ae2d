@@ -47,7 +47,6 @@ import vg.svg.normalizer
 import vg.grammar.shapes
 
 extern malloc(size: int) -> ptr
-extern lrint(x: float) -> long
 
 // ─── PathBuilder struct ──────────────────────────────────────────
 //

@@ -57,12 +57,11 @@ import std.string
 import std.strbuilder
 import std.floatarr
 import std.intarr
-import std.math (math_sin, math_cos, math_atan2, math_pi)
+import std.math (math_sin, math_cos, math_atan2, math_pi, lrint)
 import vg.geom.transform (affine_apply_p, proj_apply_p, pt_x, pt_y)
 
 extern malloc(size: int) -> ptr
 extern free(p: ptr)
-extern lrint(x: float) -> long
 
 struct PolyPath {
     pts: ptr        // floatarr, interleaved x,y — 2*cap floats allocated

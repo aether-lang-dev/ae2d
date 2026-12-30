@@ -43,7 +43,6 @@ import std.math
 import std.regex
 
 extern malloc(size: int) -> ptr
-extern lrint(x: float) -> long
 
 // Fill-rule sentinels (matches the TS string literals).
 const FILL_NONZERO: int = 0
@@ -189,7 +188,7 @@ parse_color_to_rgba(css_color: string) -> *RGBA {
                     }
                     regex.find_all_free(fa)
                     regex.free(re)
-                    return mk_rgba(lrint(r_v), lrint(g_v), lrint(b_v), lrint(a_v * 255.0))
+                    return mk_rgba(math.lrint(r_v), math.lrint(g_v), math.lrint(b_v), math.lrint(a_v * 255.0))
                 }
                 regex.find_all_free(fa)
             }
@@ -225,7 +224,7 @@ clamp_int(x: int, lo: int, hi: int) -> int {
 
 // Round float to int (libm lrint, then narrow long → int).
 fround(f: float) -> int {
-    v = lrint(f)
+    v = math.lrint(f)
     return math.clamp_int(v, 0 - 1000000000, 1000000000)
 }
 
@@ -666,7 +665,7 @@ apply_clip_mask(target: ptr, mask: ptr, pixel_count: int) {
         ma = mem.get_byte(md, ti)
         // (ta * ma) / 255, rounded.
         product = ta * ma
-        new_alpha = lrint(product / 255.0)
+        new_alpha = math.lrint(product / 255.0)
         _e = mem.set_byte(td, ti, new_alpha)
         i = i + 1
     }

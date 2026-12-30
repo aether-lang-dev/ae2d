@@ -50,7 +50,6 @@ import std.fs
 extern malloc(size: int) -> ptr
 extern free(p: ptr)
 extern string_char_at_n(s: string, known_length: int, index: int) -> int
-extern lrint(x: float) -> long
 
 // ─── The font: a std.truetype Typeface behind an opaque handle ───────────────
 // font_load returns null when the file cannot be read as a TrueType font
@@ -351,7 +350,7 @@ outl_py(op: ptr, i: int) -> float {
 }
 outl_ctr_end(op: ptr, c: int) -> int {
     o = op as *Outl
-    return lrint(floatarr.get_unchecked(o.cends, c)) as int
+    return math.lrint(floatarr.get_unchecked(o.cends, c)) as int
 }
 outl_adv(op: ptr) -> float { o = op as *Outl; return o.adv }
 outl_free(op: ptr) {

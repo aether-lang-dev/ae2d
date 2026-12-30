@@ -120,7 +120,6 @@ import std.strbuilder
 import vg.grammar.css as vgcss
 
 extern malloc(size: int) -> ptr
-extern lrint(x: float) -> long
 extern free(p: ptr)
 extern string_retain(s: string)
 extern string_release(s: string)
@@ -1558,9 +1557,9 @@ tween_fill(scene: ptr, el: @keep ptr, from: string, to: string, ms: long, ease: 
     _h = animations.add_animation(mgr, el, ms, 0, 0, 0, now) callback |ae: ptr, t: float| {
         tt = t
         if ease == 1 { tt = 1.0 - (1.0 - t) * (1.0 - t) }
-        lr = lrint(to_f(f_r) + (to_f(t_r) - to_f(f_r)) * tt)
-        lg = lrint(to_f(f_g) + (to_f(t_g) - to_f(f_g)) * tt)
-        lb = lrint(to_f(f_b) + (to_f(t_b) - to_f(f_b)) * tt)
+        lr = math.lrint(to_f(f_r) + (to_f(t_r) - to_f(f_r)) * tt)
+        lg = math.lrint(to_f(f_g) + (to_f(t_g) - to_f(f_g)) * tt)
+        lb = math.lrint(to_f(f_b) + (to_f(t_b) - to_f(f_b)) * tt)
         c = "rgb(${lr},${lg},${lb})"
         element.element_set_fill(ae, c)
     }
@@ -1762,7 +1761,7 @@ _node_kind(k: int) -> string {
 }
 
 // One decimal place, for compact JSON.
-_r1(v: float) -> float { return lrint(v * 10.0) / 10.0 }
+_r1(v: float) -> float { return math.lrint(v * 10.0) / 10.0 }
 
 _json_esc(t: string) -> string {
     if t == null { return "" }
@@ -2571,8 +2570,8 @@ _glass_take(ctx: ptr, be: ptr, pend: *VgPending) -> ptr {
     flatpath.path_flat_done(flat)
     put_f(o, "sigma", sigma)
     m = context.ctx_mapping(ctx)
-    _w = map.put(o, "canvasW", string.from_int(lrint(context.mapping_canvas_width(m)) as int))
-    _h = map.put(o, "canvasH", string.from_int(lrint(context.mapping_canvas_height(m)) as int))
+    _w = map.put(o, "canvasW", string.from_int(math.lrint(context.mapping_canvas_width(m)) as int))
+    _h = map.put(o, "canvasH", string.from_int(math.lrint(context.mapping_canvas_height(m)) as int))
     _t = dispatch.dispatch_backdrop_take(be, o)
     return o
 }

@@ -32,7 +32,7 @@ import std.string
 import std.strbuilder
 import std.floatarr
 import std.intarr
-import std.math (math_sqrt)
+import std.math (math_sqrt, lrint)
 import vg (path, fill)
 import vg.geom.mesh (
     mesh_nfaces, mesh_face_size, mesh_face_vertex,
@@ -44,7 +44,6 @@ import vg.geom.vec3 (v3_new, v3_x, v3_y, v3_z)
 import vg.geom.polypath (pp_new, pp_begin, pp_push, pp_to_path, pp_free)
 
 extern malloc(size: int) -> ptr
-extern lrint(x: float) -> long
 
 // The face's vertex k, transformed by matrix mv. Returns a heap V3.
 _r3d_eye_vertex(mp: ptr, fi: int, k: int, mv: ptr) -> ptr {

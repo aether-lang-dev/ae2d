@@ -67,6 +67,14 @@ else
     echo "  OK   no compiler warnings from ae2d or vg"
 fi
 
+# C's lrint returns a long, and an extern's long is an int64_t: on a Mac those
+# are two types, and clang warns in every program that has the module.
+if grep -rnE "^extern l?lrint\(" ae2d vg --include='*.ae'; then
+    echo "  FAIL lrint is std.math's here, not an extern (the lines above)"; FAIL=$((FAIL + 1))
+else
+    echo "  OK   lrint is std.math's"
+fi
+
 # vg's rasteriser draws its reference scenes to the same bytes whatever the
 # machine, the compiler or the optimisation level (trace_pixels.golden), and
 # with no more work than it is known to need (budget_pixels.golden).

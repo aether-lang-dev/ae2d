@@ -17,7 +17,6 @@ import ae2d.pixmap
 
 extern malloc(size: int) -> ptr
 extern free(p: ptr)
-extern lrint(x: float) -> long
 
 attr_f(a: ptr, key: string) -> float {
     v, _af = map.get_string(a, key)
@@ -211,8 +210,8 @@ _draw_image_in(ctx: ptr, be: ptr, el: ptr, bx: float, by: float, bw: float, bh: 
     if fit == element.RASTER_COVER {
         sc = bw / fpw
         if bh / fph > sc { sc = bh / fph }
-        sw = lrint(bw / sc) as int
-        sh = lrint(bh / sc) as int
+        sw = math.lrint(bw / sc) as int
+        sh = math.lrint(bh / sc) as int
         if sw > pw { sw = pw }
         if sh > ph { sh = ph }
         if sw < 1 { sw = 1 }
@@ -225,7 +224,7 @@ _draw_image_in(ctx: ptr, be: ptr, el: ptr, bx: float, by: float, bw: float, bh: 
             dw = fpw
             dx = bx + (bw - fpw) / 2.0
         } else {
-            sw = lrint(bw) as int
+            sw = math.lrint(bw) as int
             if sw < 1 { sw = 1 }
             sx = (pw - sw) / 2
             dw = sw / 1.0
@@ -234,7 +233,7 @@ _draw_image_in(ctx: ptr, be: ptr, el: ptr, bx: float, by: float, bw: float, bh: 
             dh = fph
             dy = by + (bh - fph) / 2.0
         } else {
-            sh = lrint(bh) as int
+            sh = math.lrint(bh) as int
             if sh < 1 { sh = 1 }
             sy = (ph - sh) / 2
             dh = sh / 1.0
