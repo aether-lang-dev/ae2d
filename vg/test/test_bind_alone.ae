@@ -1,0 +1,48 @@
+// test_bind_alone.ae: each binding works on a shape that has nothing else to
+// it. A scene goes over the shapes it keeps track of; a shape whose one tie
+// was bind_text or bind_stroke was not among them, and stood still.
+
+import std.map
+import vg
+import vg (rect, circle, text, fill, stroke, opacity, bind_fill, bind_stroke, bind_opacity, bind_text, bind_pos)
+import vg.offscreen (offscreen, offscreen_free, frame, draw_list, draw_op, draw_op_kind, draw_op_count)
+
+extern exit(code: int)
+
+var g_fail: int = 0
+var g_n: int = 1
+
+ok(label: string, cond: bool) {
+    if cond { println("  PASS: ${label}") } else { println("  FAIL: ${label}"); g_fail = g_fail + 1 }
+}
+
+// Something of the picture as it is now: an op's option, by its place.
+now(off: ptr, i: int, key: string) -> string { return "${draw_op(draw_list(off), i, key)}" }
+
+main() {
+    println("=== test_bind_alone ===")
+    off = offscreen(200, 100)
+    frame(off) {
+        text(10, 20, "made") { bind_text() callback { return "n ${g_n}" } }
+        rect(10, 30, 40, 20) {
+            stroke("#000000", 1)
+            bind_stroke() callback {
+                m = map.new()
+                _c = map.put(m, "color", "#ff0000")
+                _w = map.put(m, "width", "${g_n * 2}")
+                return m
+            }
+        }
+        rect(60, 30, 40, 20) { bind_fill() callback { if g_n == 1 { return "#111111" }; return "#222222" } }
+    }
+    ok("a text's words, from the first frame (${now(off, 0, "text")})", now(off, 0, "text") == "n 1")
+    first = now(off, 1, "strokeWidth")
+    ok("a stroke's colour (${now(off, 1, "strokeColor")})", now(off, 1, "strokeColor") == "#ff0000")
+    a = now(off, 2, "fillColor")
+    g_n = 2
+    ok("the words follow (${now(off, 0, "text")})", now(off, 0, "text") == "n 2")
+    ok("the stroke's width does (${first} to ${now(off, 1, "strokeWidth")})", now(off, 1, "strokeWidth") != first)
+    ok("a fill does", now(off, 2, "fillColor") != a)
+    offscreen_free(off)
+    if g_fail > 0 { exit(1) }
+}

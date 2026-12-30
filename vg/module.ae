@@ -2649,7 +2649,9 @@ element_is_interactive(el: ptr) -> int {
     // tracked list) re-evaluates them.
     if element.element_pos_binding(el) != null { return 1 }
     if element.element_fill_binding(el) != null { return 1 }
+    if element.element_stroke_binding(el) != null { return 1 }
     if element.element_opacity_binding(el) != null { return 1 }
+    if element.element_text_binding(el) != null { return 1 }
     return 0
 }
 
