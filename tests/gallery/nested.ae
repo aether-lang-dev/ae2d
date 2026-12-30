@@ -299,7 +299,7 @@ close_up(b: *Book, t: ptr) {
 // ------------------------------------------------------ in three dimensions
 
 three(b: *Book, t: ptr) {
-    section(b, "three", "In three dimensions (test code, not the package)", "ae2d is two-dimensional and stays so. This is tests/gallery/space.ae again, which takes the records' points through a camera and gives ae2d the flat result. Here each group is lifted nearer the eye than the group painted before it: a flat drawing taken apart where its author put the joins.", "three")
+    section(b, "three", "In three dimensions (test code, not the package)", "ae2d is two-dimensional and stays so. This is tests/gallery/space.ae again, which takes the records' points through a camera and gives ae2d the flat result. Here each group is lifted nearer the eye than the group painted before it: a flat drawing taken apart where its author put the joins. <b>Ae3D now does this for real</b>, with the engine's own camera and light: pageshapes.apart, in <a href=\"https://github.com/aether-lang-dev/ae3d/blob/main/docs/scene2d.md#as-shapes-not-a-picture\" target=\"_blank\" rel=\"noopener\">docs/scene2d.md</a>.", "three")
     src, _lost = whole(t)
     w = 850
     h = 420

@@ -63,7 +63,7 @@ _on = scene2d.screen(page, table)    <i>// on a model, as its own light; or pain
 hit, x, y = scene2d.point(page, corner, across, down, eye, look)
 if hit { scene.scene_xf_move(s, marker, x, y) }
 _drew = scene2d.refresh(page)        <i>// a frame in which nothing changed draws and sends nothing</i></pre>
-<p><code>ae3d.scene2d</code> is part of Ae3D: <a href="https://github.com/aether-lang-dev/ae3d/blob/main/docs/scene2d.md" target="_blank" rel="noopener">docs/scene2d.md</a> describes it.</p>
+<p><code>ae3d.scene2d</code> is part of Ae3D: <a href="https://github.com/aether-lang-dev/ae3d/blob/main/docs/scene2d.md" target="_blank" rel="noopener">docs/scene2d.md</a> describes it. A page can also be <a href="https://github.com/aether-lang-dev/ae3d/blob/main/docs/scene2d.md#as-shapes-not-a-picture" target="_blank" rel="noopener">shapes in the world</a> rather than a texture: round a can, waving as a flag, pulled apart into its layers, and sharp however near the camera goes.</p>
 
 <h2>What you get</h2>
 <dl>
@@ -86,7 +86,7 @@ _drew = scene2d.refresh(page)        <i>// a frame in which nothing changed draw
 
 <h2>What is missing</h2>
 <ul>
-<li><b>Text</b> needs glyph outlines from the caller. Ae3D does not supply them yet.</li>
+<li><b>Text</b> needs glyph outlines from the caller. Ae3D supplies them (<code>scene2d.text</code>).</li>
 <li><b>A Vulkan device.</b> A scene can also go to a GPU as instances and tiles, through nine operations. OpenGL has them; Vulkan does not, so on Ae3D pages are drawn on the CPU and uploaded whole when they change.</li>
 <li><b>A frozen format.</b> The records are a proposal, built and measured. This is the time to say what an engine needs of them: <a href="https://github.com/aether-lang-dev/ae2d/blob/main/ae2d/scene.ae" target="_blank" rel="noopener">ae2d/scene.ae</a> describes them.</li>
 </ul>
@@ -95,7 +95,7 @@ _drew = scene2d.refresh(page)        <i>// a frame in which nothing changed draw
 <p>Three pages of pictures, all drawn by ae2d when this site was made. Each lists what was checked about it and links to the code that made it. If a check fails, the site is not published.</p>
 <div class="cards">
 <a href="rules.html"><img src="card-rules.png" alt="A sunflower head of 700 seeds in spirals" style="object-fit:contain;background:#fff"><div><b>Pictures that are rules</b><p>A sunflower from one angle, a tree from three numbers, nine hundred starlings from a formula. All moving.</p></div></a>
-<a href="tiger.html"><img src="card-tiger.png" alt="Nine tigers in pop-art colours"><div><b>The tiger</b><p>Sizes, turns, a zoom to 1024 times, clips, live recolouring, CPU beside GPU, and test-only 3D.</p></div></a>
+<a href="tiger.html"><img src="card-tiger.png" alt="Nine tigers in pop-art colours"><div><b>The tiger</b><p>Sizes, turns, a zoom to 1024 times, clips, live recolouring, CPU beside GPU, and the 3D that Ae3D now does for real.</p></div></a>
 <a href="svg2009.html"><img src="card-svg2009.png" alt="A bridge, hills, buildings and a sun" style="object-position:0 50%"><div><b>A nested picture</b><p>Groups in groups, moved and recoloured by name, playing the opening animation of the SVG it came from.</p></div></a>
 </div>
 

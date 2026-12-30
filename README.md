@@ -112,9 +112,10 @@ from a formula, each printed beside what it drew. It uses the package as it is.
 > last section (a page turned in space, a floor of pages, a box, a cylinder,
 > a flag, the picture pulled apart into its layers) is made by
 > `tests/gallery/space.ae`, which takes each point of the records through a
-> camera and hands ae2d an ordinary flat scene to draw. It is there to show
-> what an engine such as Ae3D could do with these records, and nothing in
-> the package depends on it.
+> camera and hands ae2d an ordinary flat scene to draw. It showed what
+> an engine could do with these records, and nothing in the package depends
+> on it. Ae3D now does it for real: `ae3d.pageshapes` and `ae3d.scene2d`, in
+> its [docs/scene2d.md](https://github.com/aether-lang-dev/ae3d/blob/main/docs/scene2d.md).
 
 ## AeVG: drawing written as SVG is written
 
