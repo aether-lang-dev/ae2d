@@ -5,9 +5,13 @@
 #
 # 1. ae2d stands by itself: no toolkit, no engine, nothing but Aether's own
 #    library (and, in ae2d.gl alone, the OpenGL the host has current).
-# 2. tests/test_*.ae, each linked with nothing but libaether.
-# 3. tests/gallery: the tiger drawn some fifty ways, checked, as one page.
-# 4. ae2d.gl on this machine's OpenGL with no window (tests/gl), held to the
+#    And vg, the drawing layer over it, names neither a toolkit nor an engine.
+# 2. tests/test_*.ae, each linked with nothing but libaether; vg/test/test_*.ae
+#    the same but for the functions vg asks of a host (vg/host.ae): a stub's
+#    answers, and for test_alone the ones there are with no host.
+# 3. The scenes of vg/test/scenes.ae, drawn to the same bytes as ever.
+# 4. tests/gallery: the tiger drawn some fifty ways, checked, as one page.
+# 5. ae2d.gl on this machine's OpenGL with no window (tests/gl), held to the
 #    device in memory and to the CPU's pictures; SKIP where there is none.
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT" || exit 1
@@ -15,23 +19,53 @@ CC="${HOST_CC:-${CC:-cc}}"
 FAIL=0
 mkdir -p build
 
-if grep -rnE "aether_ui_|^import (ui|vg|ae3d)( |\.|$)" ae2d --include='*.ae' | grep -v "^ae2d/[a-z_/]*\.ae:[0-9]*: *//"; then
-    echo "  FAIL ae2d names a toolkit or an engine (the lines above)"; FAIL=$((FAIL + 1))
-else
-    echo "  OK   ae2d stands by itself"
-fi
-
-for t in tests/test_*.ae; do
-    name="$(basename "$t" .ae)"
+# A test by itself: its line for the page, and its last words when it failed.
+one() {
+    t="$1"; name="$(basename "$t" .ae)"; host=""
+    case "$t" in
+        vg/test/test_alone.ae) host="vg/host.c" ;;
+        vg/*) host="vg/test/text_metrics_stub.c" ;;
+    esac
     if aetherc --lib "$ROOT" "$t" "build/$name.c" > "build/$name.log" 2>&1 \
-       && "$CC" -w "build/$name.c" $(ae cflags) -o "build/$name" >> "build/$name.log" 2>&1 \
+       && "$CC" -w "build/$name.c" $host $(ae cflags) -o "build/$name" >> "build/$name.log" 2>&1 \
        && "build/$name" > "build/$name.run" 2>&1; then
         echo "  OK   $name"
     else
         echo "  FAIL $name"; tail -15 "build/$name.log" "build/$name.run" 2>/dev/null | sed 's/^/       /'
-        FAIL=$((FAIL + 1))
     fi
+}
+if [ "${1:-}" = "--one" ]; then one "$2"; exit 0; fi
+
+if grep -rnE "aether_ui_|^import (ui|vg|ae3d)( |\.|$)" ae2d --include='*.ae' | grep -v "^ae2d/[a-z_/]*\.ae:[0-9]*: *//"; then
+    echo "  FAIL ae2d names a toolkit, an engine or vg (the lines above)"; FAIL=$((FAIL + 1))
+else
+    echo "  OK   ae2d stands by itself"
+fi
+if grep -rnE "^extern (aether_ui_|canvas_)|^import (ui|ae3d)( |\.|$)|^import vg\.(live|backend\.(canvas|gtk)|chart)" vg --include='*.ae'; then
+    echo "  FAIL vg names a toolkit or an engine (the lines above)"; FAIL=$((FAIL + 1))
+else
+    echo "  OK   vg stands on ae2d alone"
+fi
+
+# Several at once: they share nothing but the machine.
+JOBS="${JOBS:-$( (nproc || sysctl -n hw.ncpu) 2>/dev/null | head -1)}"
+[ "${JOBS:-0}" -ge 1 ] 2>/dev/null || JOBS=2
+[ "$JOBS" -gt 6 ] && JOBS=6
+rm -f build/*.line
+ls tests/test_*.ae vg/test/test_*.ae | HOST_CC="$CC" xargs -P "$JOBS" -I{} sh -c 'sh ci.sh --one "$1" > "build/$(basename "$1" .ae).line" 2>&1' _ {}
+for t in tests/test_*.ae vg/test/test_*.ae; do
+    line="build/$(basename "$t" .ae).line"
+    cat "$line" 2>/dev/null || echo "  FAIL $t did not run"
+    grep -q "^  OK" "$line" 2>/dev/null || FAIL=$((FAIL + 1))
 done
+
+# vg's rasteriser draws its reference scenes to the same bytes whatever the
+# machine, the compiler or the optimisation level (trace_pixels.golden), and
+# with no more work than it is known to need (budget_pixels.golden).
+for flags in "-O2" "-O0"; do
+    if ! CC="$CC" TRACE_CFLAGS="$flags" sh vg/test/trace_pixels.sh; then FAIL=$((FAIL + 1)); fi
+done
+if ! CC="$CC" sh vg/test/budget_pixels.sh; then FAIL=$((FAIL + 1)); fi
 
 # ae2d.scenecode: a scene written out as Aether source, the source compiled,
 # and the picture it builds held to the scene's own. Two programs, since the

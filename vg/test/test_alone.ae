@@ -1,0 +1,66 @@
+// test_alone.ae: vg in a program with no toolkit. Linked with vg/host.c, whose
+// functions answer nothing, and with nothing else but libaether: shapes in a
+// group, an SVG's icon and text drawn to pixels, a click on what was drawn,
+// and text measured in the face it is drawn in.
+
+import vg
+import vg (rect, g, text, text_anchored, fill, transform, on_click, icon, icon_open, icon_free)
+import vg.offscreen (offscreen, offscreen_free, frame, pixels, pixel_at, input_pointer)
+
+extern exit(code: int)
+
+var g_fail: int = 0
+var g_clicks: int = 0
+
+ok(label: string, cond: bool) {
+    if cond { println("  PASS: ${label}") } else { println("  FAIL: ${label}"); g_fail = g_fail + 1 }
+}
+
+// The columns of the box that have ink of a text's own colour, first and last.
+inked(off: ptr, x0: int, y0: int, x1: int, y1: int) -> (int, int) {
+    first = -1
+    last = -1
+    for (x = x0; x < x1; x++) {
+        for (y = y0; y < y1; y++) {
+            r, _g, b, _a = pixel_at(off, x, y)
+            if b > 150 && r < 120 { if first < 0 { first = x }; last = x }
+        }
+    }
+    return first, last
+}
+
+main() {
+    off = offscreen(240, 100)
+    ic = icon_open("<svg viewBox='0 0 10 10'><circle cx='5' cy='5' r='5' fill='#00ff00'/></svg>")
+    frame(off) {
+        rect(0, 0, 240, 100) { fill("#ffffff") }
+        g() {
+            transform("translate(20 20)")
+            rect(0, 0, 40, 40) { fill("#ff0000"); on_click() callback |x: float, y: float| { g_clicks = g_clicks + 1 } }
+        }
+        icon(ic, 80, 20, 40, 40) { }
+        text(140, 50, "HHHHH") { fill("#0000ff") }
+    }
+    _p = pixels(off)
+    r, g1, b, _a = pixel_at(off, 40, 40)
+    ok("a shape in a group", r == 255 && g1 == 0 && b == 0)
+    r, g1, b, _a = pixel_at(off, 100, 40)
+    ok("an SVG's", r == 0 && g1 == 255 && b == 0)
+    input_pointer(off, 40, 40, 1)
+    input_pointer(off, 40, 40, 0)
+    ok("a click on a shape is heard", g_clicks == 1)
+    ok("reduced motion is not asked for, and no driver is there", vg.nodes_wanted() == 0)
+
+    if vg.outline_font() == null { println("  SKIP: text: no font on this machine") } else {
+        first, last = inked(off, 130, 20, 240, 70)
+        w = vg.text_width(16.0, "HHHHH")
+        ok("text is drawn (${first} to ${last})", first >= 140 && last > first)
+        ok("and as wide as it is measured (${w})", w > (last - first) * 0.95 && w < (last - first) * 1.2 + 4.0)
+        ok("twice the size, twice as wide", vg.text_width(32.0, "HHHHH") > w * 1.99 && vg.text_width(32.0, "HHHHH") < w * 2.01)
+        ok("a line is what is above the baseline and below it", vg.font_ascent(16.0) > 8.0 && vg.font_descent(16.0) > 0.0 &&
+           vg.font_height(16.0) - vg.font_ascent(16.0) - vg.font_descent(16.0) < 0.01)
+    }
+    offscreen_free(off)
+    icon_free(ic)
+    if g_fail > 0 { exit(1) }
+}

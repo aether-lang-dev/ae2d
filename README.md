@@ -116,10 +116,45 @@ from a formula, each printed beside what it drew. It uses the package as it is.
 > what an engine such as Ae3D could do with these records, and nothing in
 > the package depends on it.
 
+## AeVG: drawing written as SVG is written
+
+`vg/` is a layer over ae2d: shapes in groups, with their colours, gradients,
+clips, filters, text, bindings, animation and clicks said in their blocks.
+
+```aether
+import vg
+import vg (rect, circle, g, text, fill, stroke, transform, on_click)
+import vg.offscreen (offscreen, frame, pixels, input_pointer)
+
+off = offscreen(320, 200)
+frame(off) {
+    rect(0, 0, 320, 200) { fill("#101820") }
+    g() {
+        transform("translate(40 40)")
+        circle(30, 30, 30) { fill("gold"); on_click() callback |x: float, y: float| { println("hit") } }
+        text(80, 36, "Hello") { fill("#fff") }
+    }
+}
+rgba = pixels(off)                    // and input_pointer(off, x, y, down) for the clicks
+```
+
+It draws to pixels (`vg.offscreen`), or into an ae2d scene
+(`vg.backend.records`), which any consumer of one then draws. It reads SVG
+(`vg.icon_open`, `vg.svg.loader`) and writes one as AeVG source
+(`vg.svg.transpiler`).
+
+It needs no window. What it would ask of a program that has one, such as the
+width of the system's own text, is in `vg/host.ae`, with answers of its own
+for a program that has none. aether-ui is the toolkit it came from and has the
+rest: a scene live in a window (`vg.live`), drawn by the platform's canvas.
+
+`ae2d/` does not know of `vg/`, and `ci.sh` keeps it so: a program that wants
+records and a rasteriser takes those alone.
+
 ## A picture from somewhere else
 
-ae2d has no SVG reader and wants none. A picture made with a toolkit's loader
-is baked into Aether source that imports only `ae2d.scene`
+ae2d's own modules have no SVG reader and want none (`vg` has one). A picture
+read by it can be baked into Aether source that imports only `ae2d.scene`
 (`ae2d.scenecode`), and that source is built into the program:
 
     svg_bake badge.svg badge badge.ae 512        # aether-ui's apps/svg_bake

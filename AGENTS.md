@@ -3,6 +3,13 @@
 - **What this is.** The 2D kernel that aether-ui (AeVG) and Ae3D can both
   depend on, so that neither depends on the other. Keep it that way: nothing
   here imports `ui`, `vg` or `ae3d`, and `./ci.sh` fails if it does.
+- **Two layers.** `ae2d/` is the kernel; `vg/` is AeVG, the drawing language
+  over it (moved here from aether-ui, 2026-12-30, so that Ae3D can use it).
+  `vg` imports `ae2d`, never the other way about, and names no toolkit: what
+  it needs of one is a `vg_host_*` function in `vg/host.ae`, with a weak "no
+  answer" in `vg/host.c`. `vg.live`, `vg.backend.canvas` and `vg.chart` are
+  aether-ui's, in its own `vg/` folder: the two folders are one package on the
+  module path, so a name is in one of them only.
 - **Nothing but Aether's standard library.** Plain functions, caller-owned
   buffers. `ae2d.gl` is the one module that calls out (OpenGL, in a context
   the host has current); `ae2d/gl_win32.c` is the functions Windows' own
