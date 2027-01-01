@@ -89,6 +89,15 @@ main() {
     has("what was written in it", s1, ">x &lt; y &amp; &quot;z&quot;</text>")
     has("a tooltip", s1, "<title>A &amp; B</title></path>")
 
+    // What `currentColor` is, which a group says for what is in it.
+    cc = offscreen(40, 20)
+    frame(cc) { _c = load_svg_into("<svg viewBox='0 0 40 20'><g color='#0a0'><rect width='20' height='20' fill='currentColor'/></g></svg>") }
+    _p = offscreen.pixels(cc)
+    _r, green, _b, _a = pixel_at(cc, 10, 10)
+    say("currentColor is the group's color (${green})", green == 170)
+    _s = there_and_back("currentColor", cc, 0)
+    offscreen_free(cc)
+
     // Definitions, each once; clips by name and by outline; blends; CSS.
     b = offscreen(200, 100)
     frame(b) {

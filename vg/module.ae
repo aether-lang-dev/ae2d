@@ -3741,8 +3741,8 @@ _svg_style_in(at: ptr, doc: ptr, node: ptr, group: int) {
     mix = loader.drawing_property(doc, node, "mix-blend-mode")
     if string.length(mix) > 0 { blend(at, mix) }
 
-    keys = ["fill-opacity", "stroke-opacity", "stroke-miterlimit", "font-size", "text-anchor", "font-family", "font-weight", "font-style", "marker", "marker-start", "marker-mid", "marker-end"]
-    for (i = 0; i < 12; i++) {
+    keys = ["fill-opacity", "stroke-opacity", "stroke-miterlimit", "font-size", "text-anchor", "font-family", "font-weight", "font-style", "marker", "marker-start", "marker-mid", "marker-end", "color"]
+    for (i = 0; i < 13; i++) {
         from = a
         if i == 8 { from = own }    // (marker="" says nothing, style="marker:" does)
         v = _svg_says(from, own, keys[i])

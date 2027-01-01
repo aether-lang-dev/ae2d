@@ -33,7 +33,7 @@ exports (
     gradient_type, gradient_units, gradient_spread_method,
     gradient_x1, gradient_y1, gradient_x2, gradient_y2,
     gradient_cx, gradient_cy, gradient_r, gradient_fx, gradient_fy,
-    gradient_rx, gradient_ry, gradient_rot_deg,
+    gradient_rx, gradient_ry, gradient_rot_deg, gradient_frame,
     gradient_stops, gradient_stop_count,
     stop_offset, stop_color,
 
@@ -119,6 +119,15 @@ struct GradientDef {
     rx: float
     ry: float
     rot_deg: float
+    // The same whole, whatever the matrix: where the unit gradient goes in
+    // the gradient's units. A linear one's runs from (0, 0) to (1, 0), with
+    // (0, 1) straight across it; a radial one's is the unit circle.
+    ua: float
+    ub: float
+    uc: float
+    ud: float
+    ue: float
+    uf: float
 }
 
 mk_gradient_def() -> *GradientDef {
@@ -141,6 +150,12 @@ mk_gradient_def() -> *GradientDef {
     g.rx = 0.5
     g.ry = 0.5
     g.rot_deg = 0.0
+    g.ua = 1.0
+    g.ub = 0.0
+    g.uc = 0.0
+    g.ud = 1.0
+    g.ue = 0.0
+    g.uf = 0.0
     return g
 }
 
@@ -177,6 +192,7 @@ gradient_ry(p: ptr) -> float           { g = p as *GradientDef; return g.ry }
 gradient_rot_deg(p: ptr) -> float      { g = p as *GradientDef; return g.rot_deg }
 gradient_fx(p: ptr) -> float           { g = p as *GradientDef; return g.fx }
 gradient_fy(p: ptr) -> float           { g = p as *GradientDef; return g.fy }
+gradient_frame(p: ptr) -> (float, float, float, float, float, float) { g = p as *GradientDef; return g.ua, g.ub, g.uc, g.ud, g.ue, g.uf }
 gradient_stops(p: ptr) -> ptr          { g = p as *GradientDef; return g.stops }
 gradient_stop_count(p: ptr) -> int     { g = p as *GradientDef; return list.size(g.stops) }
 
@@ -354,6 +370,10 @@ parse_gradient(ctx: ptr, node: ptr) -> ptr {
         } else {
             g.fy = g.cy
         }
+        g.ua = g.r
+        g.ud = g.r
+        g.ue = g.cx
+        g.uf = g.cy
         // gradientTransform applied to (cx,cy) and (fx,fy); r scaled
         // by the matrix's averageScale.
         if parser.node_has_attr(node, "gradientTransform") == 1 {
@@ -393,6 +413,12 @@ parse_gradient(ctx: ptr, node: ptr) -> ptr {
         g.y1 = parse_coord(attr_or(node, "y1", "0"), 0.0)
         g.x2 = parse_coord(attr_or(node, "x2", "1"), 1.0)
         g.y2 = parse_coord(attr_or(node, "y2", "0"), 0.0)
+        g.ua = g.x2 - g.x1
+        g.ub = g.y2 - g.y1
+        g.uc = 0.0 - g.ub
+        g.ud = g.ua
+        g.ue = g.x1
+        g.uf = g.y1
         if parser.node_has_attr(node, "gradientTransform") == 1 {
             m = transform.parse_transform(parser.node_attr(node, "gradientTransform"))
             p1 = transform.affine_apply(m, g.x1, g.y1)
@@ -402,6 +428,18 @@ parse_gradient(ctx: ptr, node: ptr) -> ptr {
             g.x2 = transform.pt_x(p2)
             g.y2 = transform.pt_y(p2)
         }
+    }
+
+    if parser.node_has_attr(node, "gradientTransform") == 1 {
+        m = transform.parse_transform(parser.node_attr(node, "gradientTransform"))
+        ma = transform.affine_a(m); mb = transform.affine_b(m)
+        mc = transform.affine_c(m); md = transform.affine_d(m)
+        a = g.ua; b = g.ub; c = g.uc; d = g.ud; e = g.ue; f = g.uf
+        g.ua = ma * a + mc * b; g.ub = mb * a + md * b
+        g.uc = ma * c + mc * d; g.ud = mb * c + md * d
+        g.ue = ma * e + mc * f + transform.affine_e(m)
+        g.uf = mb * e + md * f + transform.affine_f(m)
+        free(m as ptr)
     }
 
     // The one this replaces, if any: definitions are looked up at each paint,

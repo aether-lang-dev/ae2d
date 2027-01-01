@@ -216,7 +216,7 @@ pin a commit.
 | `ae2d.paint` | One colour, or a gradient along a line or out from a point (an ellipse, turned, with a focal point; pad, reflect, repeat), laid a row of coverage at a time onto a buffer or into a clip. | `vg.backend.pixels`: every fill |
 | `ae2d.surface` | Premultiplied RGBA8 buffers of the caller's: source-over, a layer over what is under it, the straight copy, a picture pixel for pixel or scaled (nearest, or the four texels about). | `vg.backend.pixels`: its frame, groups, images |
 | `ae2d.damage` | Which rectangle of a picture a new frame changes: each drawing step's number (a hash of all it depends on) and box, held against the frame before. | `vg.backend.pixels`: `pixels_damage_begin` |
-| `ae2d.blur` | A Gaussian blur of an RGBA8 buffer, two passes. | shadows and filters (`vg/raster/render_as_raster.ae`) |
+| `ae2d.blur` | A Gaussian blur of an RGBA8 buffer, two passes, which costs the same however wide it is from a sigma of 2 on. | shadows and filters (`vg/raster/render_as_raster.ae`) |
 | `ae2d.pixmap` | The blurred picture behind a shape, and a picture with another's alpha. | both backends: `backdrop_blur`, `image_mask` |
 | `ae2d.scene` | A picture as records: what to draw, held as flat arrays that any number of consumers read. See below. | `vg.backend.records`; the consumers here |
 | `ae2d.picture` | A scene written as nested blocks: `picture`, `at`, `turned`, `named`, `disc`, `rect`, `rgb`. Each is a call or two of `ae2d.scene`. | new here |
@@ -423,6 +423,9 @@ there says so.
   and two pixels to a unit, and frames of the page by what they change.
 - `tests/gpuscene_demo`: a vg picture in a `gpuview`, a pixel read back off
   the GPU before and after a change.
+- `vg/test/test_svg_paint.ae`: an SVG's gradients under a turn and in a box
+  that is not square, several stops at one place, `currentColor`,
+  `mix-blend-mode`, and a path that goes on after a `Z`, by a browser's pixels.
 - `vg/test/test_records.ae` and `test_pixels_property`: every reference
   scene, and scenes from seeds through a run of changes, by way of records
   against `vg.backend.pixels`, to the byte.

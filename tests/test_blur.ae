@@ -68,6 +68,12 @@ get_ch(buf: ptr, w: int, x: int, y: int, ch: int) -> int {
     return bytes.get(buf, (y * w + x) * 4 + ch)
 }
 
+near(what: string, got: int, want: int, by: int) {
+    off = got - want
+    if off > by || off < 0 - by { println("  FAIL: ${what}: got ${got}, want ${want}"); exit(1) }
+    println("  PASS: ${what} (${got})")
+}
+
 main() {
     println("=== test_blur ===")
 
@@ -204,6 +210,19 @@ main() {
     // (σ_x = σ_y).
     assert_eq_int("isotropic L=U", left, up)
     bytes.free(img6)
+
+    // ─── A wide blur, done as three running means, is a Gaussian's ──
+    // The edge of a half-plane is the Gaussian's own integral: half at
+    // the edge, 0.8413 one sigma in, 0.1587 one sigma out.
+    wide = mk_solid(200, 3, 0, 0, 0, 0)
+    for (wy = 0; wy < 3; wy++) { for (wx = 100; wx < 200; wx++) { set_px(wide, 200, wx, wy, 255, 255, 255, 255) } }
+    blur.gaussian_blur(wide, 200, 3, 10.0, 10.0)
+    near("a wide blur's edge", get_ch(wide, 200, 100, 1, 0) + get_ch(wide, 200, 99, 1, 0), 255, 2)
+    near("one sigma in", get_ch(wide, 200, 110, 1, 0), 217, 4)
+    near("one sigma out", get_ch(wide, 200, 89, 1, 0), 38, 4)
+    near("far in", get_ch(wide, 200, 160, 1, 3), 255, 0)
+    near("far out", get_ch(wide, 200, 20, 1, 3), 0, 0)
+    bytes.free(wide)
 
     println("=== test_blur passed ===")
 }

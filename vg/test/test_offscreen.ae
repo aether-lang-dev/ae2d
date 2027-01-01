@@ -232,6 +232,21 @@ families() {
     ok("bold is another face", vg.text_face("courier", 1, 0, 1) != cour)
 }
 
+// The left of an "I" at the baseline and at its top, and how tall it is.
+_leg(fh: ptr) -> (float, float, float) {
+    o = font.font_text_outlines(fh, "I", 4)
+    foot = 1.0e9
+    head = 1.0e9
+    tall = 0.0
+    for (i = 0; i < font.outl_npts(o); i++) { if font.outl_py(o, i) > tall { tall = font.outl_py(o, i) } }
+    for (i = 0; i < font.outl_npts(o); i++) {
+        if font.outl_py(o, i) == 0.0 && font.outl_px(o, i) < foot { foot = font.outl_px(o, i) }
+        if font.outl_py(o, i) == tall && font.outl_px(o, i) < head { head = font.outl_px(o, i) }
+    }
+    font.outl_free(o)
+    return foot, head, tall
+}
+
 // The system's own answer for a family comes before vg's lists: here the stub
 // answers for it. Names no other test asks for, since an answer is kept.
 system_font_file() {
@@ -258,6 +273,22 @@ system_font_file() {
     if sf != null {
         ok("a variable font is its default weight", font.font_plain_is(sf, 0, 0) == 1)
         ok("and not its bold", font.font_plain_is(sf, 1, 0) == 0)
+    }
+    // an italic the family has not got is the face it has, leaning: a letter's
+    // top a quarter of its height to the right, its foot where it was
+    aeui_stub_font_file(plain, 0)
+    lean = vg.text_face("no italic here", 0, 1, 0)
+    ok("a made italic is a face of its own", lean != fh && lean == vg.text_face("no italic here", 0, 1, 0))
+    ok("upright it stays as it was", font.font_lean(fh) == 0.0)
+    ok("as wide as it was", vg.text_paths_width_in(lean, "Hill", 20.0) == vg.text_paths_width_in(fh, "Hill", 20.0))
+    l0, t0, f0 = _leg(fh)
+    l1, t1, f1 = _leg(lean)
+    ok("its foot where it was", l0 == l1)
+    ok("its top a quarter of its height over", t1 - t0 == (f0 * 0.25) && f0 == f1)
+    it = _first_readable("/System/Library/Fonts/Supplemental/Georgia Italic.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf", "/usr/share/fonts/TTF/DejaVuSans-Oblique.ttf", "/usr/share/fonts/liberation/LiberationSerif-Italic.ttf")
+    if string.length(it) > 0 {
+        aeui_stub_font_file(it, 0)
+        ok("an italic that is one is left alone", font.font_lean(vg.text_face("italic here", 0, 1, 0)) == 0.0)
     }
     aeui_stub_font_file("", 0)
 }

@@ -1,0 +1,89 @@
+// vg/test/test_svg_paint.ae — what a shape in an SVG is painted with, where a
+// browser's answer is known: gradients under a turn, in a box that is not
+// square, with several stops at one place and with an opacity; `currentColor`;
+// how a shape mixes with what is under it; and a path that goes on after a Z.
+// Each was drawn otherwise once (RexxAE's list, from Super Tiny Icons).
+import std.string
+import vg
+import vg.svg.loader
+import vg.backend.pixels
+
+extern exit(code: int)
+
+var g_fail: int = 0
+
+// `body` in a 100 x 100 drawing, and the pixel at (x, y) near r, g, b, a.
+looks(what: string, body: string, x: int, y: int, r: int, g: int, b: int, a: int) {
+    px = pixels.pixels_backend_new(100, 100)
+    _c = loader.load_svg(px, "<svg viewBox='0 0 100 100' width='100' height='100'>${body}</svg>", 100.0, 100.0)
+    got_r, got_g, got_b, got_a = pixels.pixels_at(px, x, y)
+    if near(got_r, r) && near(got_g, g) && near(got_b, b) && near(got_a, a) {
+        println("  PASS: ${what}")
+    } else {
+        println("  FAIL: ${what}: got ${got_r},${got_g},${got_b},${got_a} at ${x},${y}, want ${r},${g},${b},${a}")
+        g_fail = g_fail + 1
+    }
+    pixels.pixels_close(px)
+}
+near(a: int, b: int) -> bool { return a - b <= 4 && b - a <= 4 }
+
+const DARK: string = "<stop offset='0'/><stop offset='1' stop-color='#fff'/>"
+const TILE: string = "width='100' height='50'"
+
+main() {
+    println("=== test_svg_paint ===")
+    // black to white, left to right of its box, and its box turned half round
+    lr = "<linearGradient id='g'>${DARK}</linearGradient>"
+    looks("a gradient left to right", "${lr}<rect width='100' height='100' fill='url(#g)'/>", 20, 50, 52, 52, 52, 255)
+    looks("turned half round with its shape", "${lr}<rect width='100' height='100' fill='url(#g)' transform='rotate(180 50 50)'/>", 20, 50, 203, 203, 203, 255)
+    looks("and a quarter", "${lr}<rect width='100' height='100' fill='url(#g)' transform='rotate(90 50 50)'/>", 50, 20, 52, 52, 52, 255)
+    looks("mirrored with a use of it", "${lr}<rect id='r' width='100' height='100' fill='url(#g)'/><use href='#r' transform='matrix(-1 0 0 1 100 0)'/>", 20, 50, 203, 203, 203, 255)
+    // Turned an eighth, in the shape's own box and not the larger one round it:
+    // the shape's left edge is black still.
+    looks("its box is the shape's own", "${lr}<rect x='30' y='30' width='40' height='40' fill='url(#g)' transform='rotate(45 50 50)'/>", 50, 50, 128, 128, 128, 255)
+    looks("to its edge", "${lr}<rect x='30' y='30' width='40' height='40' fill='url(#g)' transform='rotate(45 50 50)'/>", 39, 39, 33, 33, 33, 255)
+
+    // Corner to corner of a box twice as wide as high: along the other
+    // diagonal it is one grey, as it is in a square.
+    cc = "<linearGradient id='g' x2='1' y2='1'>${DARK}</linearGradient>"
+    looks("corner to corner, the middle", "${cc}<rect ${TILE} fill='url(#g)'/>", 50, 25, 128, 128, 128, 255)
+    looks("one grey to the corner", "${cc}<rect ${TILE} fill='url(#g)'/>", 95, 2, 128, 128, 128, 255)
+    looks("and to the other", "${cc}<rect ${TILE} fill='url(#g)'/>", 5, 47, 128, 128, 128, 255)
+    sk = "<linearGradient id='g' gradientUnits='userSpaceOnUse' x2='100' gradientTransform='skewX(45)'>${DARK}</linearGradient>"
+    looks("slanted by its own matrix", "${sk}<rect width='100' height='100' fill='url(#g)'/>", 80, 29, 130, 130, 130, 255)
+    // a circle slanted is an ellipse lying over: far along its long axis
+    sr = "<radialGradient id='g' gradientUnits='userSpaceOnUse' cx='0' cy='0' r='20' gradientTransform='matrix(1 0 1 1 50 50)'><stop offset='.98' stop-color='#f00'/><stop offset='.99' stop-color='#00f'/></radialGradient>"
+    looks("a slanted circle, along it", "${sr}<rect width='100' height='100' fill='url(#g)'/>", 76, 65, 255, 0, 0, 255)
+    looks("and across it", "${sr}<rect width='100' height='100' fill='url(#g)'/>", 38, 60, 0, 0, 255, 255)
+
+    // several stops in one place: what is after it is the last of them
+    many = "<linearGradient id='g'><stop offset='.5' stop-color='#f00'/><stop offset='.5' stop-color='#0f0'/><stop offset='1' stop-color='#0f0'/><stop offset='1' stop-color='#00f'/></linearGradient>"
+    looks("before the two stops", "${many}<rect width='50' height='100' fill='url(#g)'/>", 20, 50, 255, 0, 0, 255)
+    looks("after them", "${many}<rect width='50' height='100' fill='url(#g)'/>", 30, 50, 0, 255, 0, 255)
+    past = "<linearGradient id='g' gradientUnits='userSpaceOnUse' x2='50'><stop offset='0' stop-color='#f00'/><stop offset='1' stop-color='#0f0'/><stop offset='1' stop-color='#00f'/></linearGradient>"
+    looks("past the end, the last", "${past}<rect width='100' height='100' fill='url(#g)'/>", 75, 50, 0, 0, 255, 255)
+
+    flat = "<linearGradient id='g'><stop offset='0' stop-color='#f00'/><stop offset='1' stop-color='#f00'/></linearGradient>"
+    looks("fill-opacity is a gradient's too", "${flat}<rect width='100' height='100' fill='url(#g)' fill-opacity='.5'/>", 50, 50, 255, 0, 0, 128)
+    looks("and opacity", "${flat}<rect width='100' height='100' fill='url(#g)' opacity='.25'/>", 50, 50, 255, 0, 0, 64)
+    looks("and stroke-opacity", "${flat}<path d='M10 50H90V51H10z' stroke='url(#g)' stroke-width='40' stroke-opacity='.5'/>", 50, 60, 255, 0, 0, 128)
+
+    looks("currentColor is the color here", "<rect width='100' height='100' fill='currentColor' color='#0a0'/>", 50, 50, 0, 170, 0, 255)
+    looks("or of a group round it", "<g color='#0a0'><rect width='100' height='100' fill='currentColor'/></g>", 50, 50, 0, 170, 0, 255)
+    looks("or of the use", "<defs><rect id='r' width='100' height='100' fill='currentColor'/></defs><use href='#r' color='#00a'/>", 50, 50, 0, 0, 170, 255)
+    looks("or black", "<rect width='100' height='100' fill='currentColor'/>", 50, 50, 0, 0, 0, 255)
+
+    under = "<rect width='100' height='100' fill='#804020'/>"
+    looks("multiply", "${under}<rect width='100' height='100' fill='#808080' style='mix-blend-mode:multiply'/>", 50, 50, 64, 32, 16, 255)
+    looks("screen, of a group", "${under}<g style='mix-blend-mode:screen'><rect width='100' height='100' fill='#808080'/></g>", 50, 50, 192, 160, 144, 255)
+    looks("normal is as ever", "${under}<rect width='100' height='100' fill='#808080' style='mix-blend-mode:normal'/>", 50, 50, 128, 128, 128, 255)
+    looks("only with what its group has", "${under}<g opacity='.99'><rect width='100' height='100' fill='#808080' style='mix-blend-mode:multiply'/></g>", 50, 50, 128, 127, 127, 255)
+    looks("over nothing it is itself", "<rect width='100' height='100' fill='#808080' style='mix-blend-mode:multiply'/>", 50, 50, 128, 128, 128, 255)
+
+    // after the Z the pen is at 10,10: a line down from there
+    looks("a path goes on after a Z", "<path d='M10 10H90V20H10ZV90' fill='none' stroke='#f00' stroke-width='8'/>", 10, 60, 255, 0, 0, 255)
+    looks("from where it began, by relative letters", "<path d='M10 10h80v10h-80zl0 80' fill='none' stroke='#f00' stroke-width='8'/>", 10, 60, 255, 0, 0, 255)
+
+    if g_fail > 0 { println("${g_fail} failed"); exit(1) }
+    println("=== test_svg_paint passed ===")
+}

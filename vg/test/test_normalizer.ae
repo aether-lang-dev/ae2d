@@ -305,15 +305,16 @@ main() {
     assert_near("arc end.y", floatarr.get_unchecked(last_args, 5), 10.0)
 
     // Z resets the current point to subpath start: M(5,5) L(15,5) Z L(20,20)
-    // → M, L(15,5), Z, L(20,20). The second L starts from (5,5), not (15,5).
-    // Easiest assertion: the path normalizes to 4 commands; the final L
-    // is absolute (20,20).
+    // → M, L(15,5), Z, M(5,5), L(20,20): what goes on after a Z begins where
+    // the closed one did, and that M is no vertex (a marker's) of its own.
     nc13 = normalizer.normalize_path_to_list("M 5 5 L 15 5 Z L 20 20")
-    assert_eq_int("Z-reset count", list.size(nc13), 4)
+    assert_eq_int("Z-reset count", list.size(nc13), 5)
     check_cmd("post-Z M", nc13, 0, M, fa2(5.0, 5.0))
     check_cmd("post-Z L1", nc13, 1, L, fa2(15.0, 5.0))
     check_cmd("post-Z Z", nc13, 2, Z, fa0())
-    check_cmd("post-Z L2", nc13, 3, L, fa2(20.0, 20.0))
+    check_cmd("post-Z: back to the start", nc13, 3, M, fa2(5.0, 5.0))
+    assert_eq_int("and that no vertex", normalizer.cmd_goes_on(get_cmd(nc13, 3)), 1)
+    check_cmd("post-Z L2", nc13, 4, L, fa2(20.0, 20.0))
 
     // An arc's flags run together with what follows them.
     same("M0 0a192 192 90 00162 295z", "M0 0a192 192 90 0 0 162 295z")

@@ -100,10 +100,12 @@ main() {
             if e < 0 { e = -e }
             sum = sum + e as long
         }
-        // To the byte, but for the two scenes with shadows: those within a
-        // fifth of a level, mean over every channel.
+        // To the byte, but for the two scenes with shadows, and the one with a
+        // gradient from corner to corner of a box that is not square, whose
+        // line is worked out with a division: those within a fifth of a level,
+        // mean over every channel.
         off = (sum * 100 / (n as long)) as int
-        if string.equals(name, "blur") == 1 || string.equals(name, "page") == 1 {
+        if string.equals(name, "blur") == 1 || string.equals(name, "gradients") == 1 || string.equals(name, "page") == 1 {
             if off <= 20 {
                 println("  PASS: ${name}: drawn at scale 2 by the backend as laid out at 2 (off by ${off} hundredths of a level)")
             } else {
