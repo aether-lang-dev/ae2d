@@ -57,7 +57,7 @@ main() {
     assert_contains("module: vg DSL imports", out1, "import vg.live (vg)")
     assert_contains("module: window import", out1, "import ui (window)")
     // Every word the shapes may use, or a drawing with one of them fails to build.
-    assert_contains("module: imports the words it emits", out1, "text_sized, text_anchored, g, fill, stroke, opacity, fill_rule, transform)")
+    assert_contains("module: imports the words it emits", out1, "text_sized, text_anchored, g, fill, stroke, opacity, fill_rule, transform, css_id)")
     // Old plumbing must be GONE.
     assert_not_contains("module: no map.new plumbing", out1, "map.new()")
     assert_not_contains("module: no shape factory call", out1, "shapes.shape_circle")
@@ -107,6 +107,8 @@ main() {
     svg4 = "<svg viewBox='0 0 100 100' xmlns='http://www.w3.org/2000/svg'><circle id='c1' cx='5' cy='5' r='2'/></svg>"
     out4 = transpiler.transpile_svg(svg4)
     assert_contains("omit: circle geometry intact", out4, "circle(5.0, 5.0, 2.0)")
+    assert_contains("an id is a css_id", out4, "css_id(\"c1\")")
+    assert_contains("a group's too", transpiler.transpile_svg("<svg viewBox='0 0 9 9'><g id='a b\"c'><circle r='2'/></g></svg>"), "g() { css_id(\"a b\\\"c\")")
 
     // ─── Text content as positional string arg ────────────────
     svg5 = "<svg viewBox='0 0 100 100'><text x='10' y='20' fill='#222'>Hello</text></svg>"

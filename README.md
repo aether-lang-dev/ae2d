@@ -149,6 +149,29 @@ It draws to pixels (`pixels(off)`), or into an ae2d scene of the program's
 (`vg.icon_open`, `vg.svg.loader`) and writes one as AeVG source
 (`vg.svg.transpiler`).
 
+A scene is written as SVG, and an SVG is read as shapes of a scene, to be
+changed and written again:
+
+```aether
+svg, left_out = vg.scene_svg(scene)     // its g()s nested, css_id as id
+g() { css_id("plan");  error = vg.load_svg_into(svg) }
+```
+
+What a scene has no verb for (a `<use>`, a mask, a text with `<tspan>`s) is
+kept as it was written, drawn so, and written so again. `css_style("…")` gives
+a shape or a `g()` any property of SVG's that has no verb. What SVG has no word
+for (`backdrop_blur`, a live region) is named in `left_out`.
+
+A scene made again each frame from an app's own model keeps what did not
+change with `kept`: its shapes are made the first time, and when the version
+is another one.
+
+```aether
+kept("hills", season) callback |at| { hundreds_of_shapes(at) }
+sun = kept("sun", "") callback |at| { circle(at, 0, 0, 40) { fill("gold") } }
+transform(sun, "translate(${x} ${y})")
+```
+
 It needs no window. What it would ask of a program that has one, such as the
 width of the system's own text, is in `vg/host.ae`, with answers of its own
 for a program that has none. aether-ui is the toolkit it came from and has the

@@ -42,7 +42,7 @@ exports (
     filter_region_width, filter_region_height,
     filter_free, filter_steps, filter_region_given, filter_has_blur, filter_only_blurs, filter_in_user_space, filter_blur_sigma_x, filter_blur_sigma_y,
 
-    parse_clip_path,
+    parse_clip_path, filter_of_functions,
     CLIP_SHAPE_RECT, CLIP_SHAPE_CIRCLE,
     clip_path_shape_count, clip_path_shape_at,
     clip_shape_kind,
@@ -556,6 +556,24 @@ replace_filter(ctx: ptr, id: string, f: @keep ptr) {
     filter_free(replaced)
 }
 
+// filter_of_functions(ctx, v) — the filter a `filter` property's functions say
+// ("hue-rotate(20deg) saturate(70%)"), null for none or for any that is not
+// known. Kept with the context's own, by what it says. Without a region: what
+// it does ends nowhere.
+filter_of_functions(ctx: ptr, v: string) -> ptr {
+    if string.contains(v, "(") == 0 { return null }
+    kept = context.get_filter(ctx, v)
+    if kept != null { return kept }
+    graph = filters.functions_parse(v)
+    if graph == null { return null }
+    f = mk_filter_def()
+    f.user_space = 1
+    f.steps = filters.steps_count(graph)
+    f.graph = graph
+    context.register_filter(ctx, v, f)
+    return f
+}
+
 // ─── ClipPathDef ─────────────────────────────────────────────────
 //
 // <clipPath> with <rect>, <circle>, <ellipse>, <polygon>, <polyline> or
@@ -711,10 +729,10 @@ parse_clip_path(ctx: ptr, node: ptr) -> ptr {
         child = parser.node_child_at(node, i)
         // A <use> is the shape it names, where it puts it.
         placed = ""
-        if string.equals(parser.node_tag(child), "use") == 1 {
+        for (deep = 0; deep < 16 && string.equals(parser.node_tag(child), "use") == 1; deep++) {
             of = _used(ctx, child)
-            if of == null { i = i + 1; continue }
-            placed = attr_keep(child, "transform")
+            if of == null { break }
+            placed = _placed(placed, attr_keep(child, "transform"))
             if attr_num(child, "x", 0.0) != 0.0 || attr_num(child, "y", 0.0) != 0.0 {
                 placed = "${placed} translate(${attr_num(child, "x", 0.0)} ${attr_num(child, "y", 0.0)})"
             }

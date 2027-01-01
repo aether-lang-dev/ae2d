@@ -39,7 +39,7 @@ exports (
     pt_x, pt_y,
     affine_a, affine_b, affine_c, affine_d, affine_e, affine_f,
     affine_mul_p, affine_apply_p, affine_is_identity_p,
-    affine_average_scale_p, proj_apply_p
+    affine_average_scale_p, affine_turn_p, proj_apply_p
 )
 
 import std.regex
@@ -290,6 +290,17 @@ affine_apply_p(m: ptr, x: float, y: float) -> *Pt {
 
 affine_is_identity_p(m: ptr) -> int {
     return affine_is_identity(m as *Affine)
+}
+
+// How far the matrix turns what it is given, in degrees clockwise (y down):
+// where it sends a level line. 0 for one that mirrors, whose text is drawn
+// the way up it was.
+affine_turn_p(p: ptr) -> float {
+    m = p as *Affine
+    if m.a * m.d - m.b * m.c <= 0.0 { return 0.0 }
+    deg = math.atan2(m.b, m.a) * math.rad_to_deg()
+    if deg < 0.01 && deg > -0.01 { return 0.0 }
+    return deg
 }
 
 affine_average_scale_p(m: ptr) -> float {

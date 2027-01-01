@@ -138,10 +138,30 @@ lookup_named(c: string) -> *RGBA {
 
 // ─── parse_color_to_rgba ─────────────────────────────────────────
 
+// The next number in `s` from `at`, signed or not ("-1", "2.5", ".5"): 1 if
+// there is one, it, and where it ends. An exponent is a number of its own.
+next_number(s: string, from: int) -> (int, float, int) {
+    n = string.length(s)
+    at = from
+    while at < n && is_digit(s, at) == 0 && (string_char_at(s, at) != 46 || is_digit(s, at + 1) == 0) { at = at + 1 }
+    if at >= n { return 0, 0.0, n }
+    start = at
+    if at > from { if string_char_at(s, at - 1) == 45 || string_char_at(s, at - 1) == 43 { start = at - 1 } }
+    while is_digit(s, at) == 1 { at = at + 1 }
+    if at < n { if string_char_at(s, at) == 46 { at = at + 1; while is_digit(s, at) == 1 { at = at + 1 } } }
+    v, _ = string.to_float(string.substring(s, start, at))
+    return 1, v, at
+}
+is_digit(s: string, at: int) -> int {
+    if at >= string.length(s) { return 0 }
+    c = string_char_at(s, at)
+    return c >= 48 && c <= 57
+}
+
 parse_color_to_rgba(css_color: string) -> *RGBA {
     c = string.to_lower(string.trim(css_color))
 
-    // Hex: #rgb, #rrggbb, #rrggbbaa
+    // Hex: #rgb, #rgba, #rrggbb, #rrggbbaa
     if string.starts_with(c, "#") == 1 {
         hex = string.substring(c, 1, string.length(c))
         n = string.length(hex)
@@ -158,6 +178,12 @@ parse_color_to_rgba(css_color: string) -> *RGBA {
             b, _ = string.to_int_radix(b_hex, 16)
             return mk_rgba(r, g, b, 255)
         }
+        if n == 4 {
+            q, qe = string.to_int_radix(hex, 16)
+            if qe == "" {
+                return mk_rgba(((q >> 12) & 15) * 17, ((q >> 8) & 15) * 17, ((q >> 4) & 15) * 17, (q & 15) * 17)
+            }
+        }
         if n == 6 {
             return mk_rgba(hex2(hex, 0), hex2(hex, 2), hex2(hex, 4), 255)
         }
@@ -166,33 +192,16 @@ parse_color_to_rgba(css_color: string) -> *RGBA {
         }
     }
 
-    // rgb(r,g,b) or rgba(r,g,b,a). Use regex.find_all to extract the
-    // numeric components (1..4 floats).
+    // rgb(r,g,b) or rgba(r,g,b,a): the numbers in it, by hand, this being
+    // asked for every shape of every frame.
     if string.starts_with(c, "rgb") == 1 {
-        re, e = regex.compile("[+-]?(?:\\d+\\.?\\d*|\\.\\d+)")
-        if e == "" {
-            fa, fe = regex.find_all(re, c)
-            if fe == "" {
-                ncomp = regex.find_all_count(fa)
-                if ncomp >= 3 {
-                    s0 = regex.find_all_start(fa, 0); e0 = regex.find_all_end(fa, 0)
-                    s1 = regex.find_all_start(fa, 1); e1 = regex.find_all_end(fa, 1)
-                    s2 = regex.find_all_start(fa, 2); e2 = regex.find_all_end(fa, 2)
-                    r_v, _ = string.to_float(string.substring(c, s0, e0))
-                    g_v, _ = string.to_float(string.substring(c, s1, e1))
-                    b_v, _ = string.to_float(string.substring(c, s2, e2))
-                    a_v = 1.0
-                    if ncomp >= 4 {
-                        s3 = regex.find_all_start(fa, 3); e3 = regex.find_all_end(fa, 3)
-                        a_v, _ = string.to_float(string.substring(c, s3, e3))
-                    }
-                    regex.find_all_free(fa)
-                    regex.free(re)
-                    return mk_rgba(math.lrint(r_v), math.lrint(g_v), math.lrint(b_v), math.lrint(a_v * 255.0))
-                }
-                regex.find_all_free(fa)
-            }
-            regex.free(re)
+        n0, r_v, at1 = next_number(c, 3)
+        n1, g_v, at2 = next_number(c, at1)
+        n2, b_v, at3 = next_number(c, at2)
+        n3, a_v, _at = next_number(c, at3)
+        if n3 == 0 { a_v = 1.0 }
+        if n0 == 1 && n1 == 1 && n2 == 1 {
+            return mk_rgba(math.lrint(r_v), math.lrint(g_v), math.lrint(b_v), math.lrint(a_v * 255.0))
         }
     }
 

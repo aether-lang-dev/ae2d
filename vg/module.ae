@@ -51,7 +51,11 @@ exports (
     text_polypath, text_polypath_in, text_polypath_chords, text_polypath_chords_in, font_chosen, system_face, system_face_of, text_face,
     fill, stroke, opacity, transform, linecap, linejoin, dash, dash_offset, fill_rule,
     // Definitions and CSS for the scene; a shape's clip path, class and id.
-    defs, css, clip_path, clip_rect, css_class, css_id,
+    defs, css, clip_path, clip_rect, css_class, css_id, css_style,
+    // The scene as an SVG document, and a document's shapes into the scene.
+    scene_svg, load_svg_into,
+    // A part of a scene that is drawn again from a model, and is as it was.
+    kept,
     // Interaction modifiers (attach a handler to the shape's element).
     on_click, on_hover, on_double_click, on_right_click, cursor, tooltip, hit_outline,
     shadow, backdrop_blur, blend, group_begin, group_end, behavior,
@@ -110,6 +114,7 @@ import vg.grammar.bind
 import vg.grammar.animations
 import vg.region
 import vg.svg.parser
+import vg.svg.writer
 import vg.font
 import vg.faces
 import vg.host
@@ -120,6 +125,7 @@ import std.strbuilder
 import vg.grammar.css as vgcss
 
 extern malloc(size: int) -> ptr
+extern string_char_at(s: string, i: int) -> int
 extern free(p: ptr)
 extern string_retain(s: string)
 extern string_release(s: string)
@@ -175,10 +181,17 @@ struct VgScene {
     flushed_n: int  // how many shapes the last flush drew (and so tracked): -1
                     //   before any, so scene_refresh knows whether a flush is
                     //   owed before it can evaluate bindings
+    docs: ptr       // std.list of the documents load_svg_into read, which the
+                    //   nodes kept as they were are in; null until one
+    defs_text: ptr  // what defs() was given, and css(), for scene_svg: lists of
+    css_text: ptr   //   strings, each once
+    kepts: ptr      // std.list of *VgKept (kept()); null until one
+    keeping: int    // 1 while one is being drawn
 }
 
 // One deferred shape: enough to dispatch it after its style is known.
-// kind: 0=circle 1=rect 2=line 3=path 4=text 5/6=group markers 7=image.
+// kind: 0=circle 1=rect 2=line 3=path 4=text 5/6=group markers 7=image
+// 8=icon 9=an SVG element kept as it was read (load_svg_into).
 // attrs holds the geometry
 // (and, for path, "d"); element carries the final cached fill/stroke/opacity
 // that vg_flush folds back into attrs before dispatch.
@@ -193,7 +206,10 @@ struct VgPending {
     anchor: string  // text only: "" (start) | "middle" | "end" (text-anchor)
     tracked: int    // 1 once track_element'd (re-flush must not double-track)
     group: ptr      // *VgGroup the shape was made inside (null = scene root)
-    drawing: ptr    // an icon's SVG (loader.drawing_open), borrowed; else null
+    drawing: ptr    // an icon's SVG (loader.drawing_open), borrowed; for a node
+                    //   kept as it was read, the document it is in; else null
+    node: ptr       // that node, for kind 9
+    kept: int       // 1: a kept()'s, not the recording's to free
 }
 
 // A g() scope on the deferred path. Its modifiers that act on the group AS
@@ -216,6 +232,7 @@ struct VgGroup {
     layered: int    // while the flush is inside the group: 1 if it opened a
     styled: int     //   layer for it, 1 if it pushed its style,
     moved: int      //   1 if it pushed its transform
+    kept: int       // 1: a kept()'s, not the recording's to free
 }
 
 // PAYLOAD_NONE / ELEMENT / GROUP — what the VgNode's payload is.
@@ -257,16 +274,30 @@ _free_items(items: ptr) {
     list.clear(items)
 }
 
+_free_group(grp: *VgGroup) {
+    string_release(grp.clip)
+    string_release(grp.blend)
+    if grp.el != null { element.element_release(grp.el) }
+    free(grp)
+}
+
+// (what a kept() made stays, for its owner)
 _free_groups(s: *VgScene) {
     if s.groups == null { return }
     for (i = 0; i < list.size(s.groups); i++) {
         item, _ = list.get(s.groups, i)
         grp = item as *VgGroup
-        string_release(grp.clip)
-        string_release(grp.blend)
-        if grp.el != null { element.element_release(grp.el) }
+        if grp.kept == 0 { _free_group(grp) }
     }
-    _free_items(s.groups)
+    list.clear(s.groups)
+}
+
+_free_pending(p: *VgPending) {
+    if p.attrs != null { map.free(p.attrs) }
+    if p.kind == 4 { string_release(p.content); string_release(p.anchor) }
+    if p.kind == 3 && string.length(p.content) > 0 { string_release(p.content) }
+    _shape_el_free(p.element)
+    free(p)
 }
 
 node_scene(p: ptr) -> ptr   { n = p as *VgNode; return n.scene }
@@ -379,6 +410,11 @@ scene_new(ctx: @keep ptr, backend: @keep ptr) -> ptr {
     s.timer_id = 0
     s.arm_cb = null
     s.present_cb = null
+    s.docs = null
+    s.defs_text = null
+    s.css_text = null
+    s.kepts = null
+    s.keeping = 0
     return s
 }
 
@@ -1038,24 +1074,9 @@ text_anchored(_ctx: ptr, x: float, y: float, size: float, anchor: string, conten
     if scene_is_deferred(scene) == 1 {
         return record_text(_ctx, scene, x, y, size, anchor, content)
     }
-    s = "<svg><text x='"
-    s = string.concat(s, string.from_float(x))
-    s = string.concat(s, "' y='")
-    s = string.concat(s, string.from_float(y))
-    if size > 0.0 {
-        s = string.concat(s, "' font-size='")
-        s = string.concat(s, string.from_float(size))
-    }
-    if string.length(anchor) > 0 {
-        s = string.concat(s, "' text-anchor='")
-        s = string.concat(s, anchor)
-    }
-    s = string.concat(s, "'>")
-    s = string.concat(s, content)
-    s = string.concat(s, "</text></svg>")
-    root = parser.parse_svg(s)
-    node_h = parser.node_child_at(root, 0)
+    node_h = _text_node(x, y, size, anchor, content)
     el = shapes.shape_text(scene_ctx(scene), scene_backend(scene), node_h)
+    parser.node_free(node_h)
     return mk_node(scene, el)
 }
 
@@ -1113,6 +1134,8 @@ record_group_marker(scene: ptr, kind: int, alpha: float, grp: @keep ptr) {
     pend.tracked = 0
     pend.group = grp
     pend.drawing = null
+    pend.node = null
+    pend.kept = 0
     _gm = list.add(s.pending, pend as ptr)
 }
 
@@ -1141,6 +1164,7 @@ g(_ctx: ptr) -> ptr {
     grp.layered = 0
     grp.styled = 0
     grp.moved = 0
+    grp.kept = 0
     n.group = grp
     return n
 }
@@ -1148,6 +1172,156 @@ g(_ctx: ptr) -> ptr {
 _group_set_clip(gp: ptr, ref: string) {
     grp = gp as *VgGroup
     grp.clip = string.copy(ref)
+}
+
+// ─── what stays from one frame to the next ───────────────────────
+
+// What a kept() made: the scene's lists have it too while it is shown.
+struct VgKept {
+    name: string
+    version: string
+    node: ptr       // its *VgNode, whose group is the one round it all
+    shapes: ptr     // std.list of *VgPending, in order
+    groups: ptr     // std.list of *VgGroup
+    nodes: ptr      // std.list of *VgNode
+    docs: ptr       // std.list of what load_svg_into read in it
+    shown: int      // 1: in the scene as it is now
+}
+
+// kept(name, version) callback |at| { ... } — a part of the scene that stays
+// through scene_clear. For a scene drawn again from the app's model each frame,
+// most of which is as it was: the callback makes the shapes (given `at`, a
+// g()) the first time and when the version is another one, and otherwise they
+// are put in again as they are, with nothing made, measured or parsed.
+//
+//   kept("hills", "${w} ${season}") callback |at| {
+//       for (i = 0; i < 400; i++) { path(at, hill(i)) { fill(green(i)) } }
+//   }
+//   sun = kept("sun", "") callback |at| { circle(at, 0, 0, 40) { fill("gold") } }
+//   transform(sun, "translate(${x} ${y})")       // moved, and not made again
+//
+// The node is the g() round it, whose own look and transform are fresh each
+// time: those go on it after the call, every frame. A name is one place in a
+// frame; what a frame does not ask for is forgotten at the next scene_clear.
+// The handlers and bindings of what is in it stay too, and so does what they
+// captured: an index or a handle that the next frame may change is to be in
+// the version. Inside another kept(), or in a live region (which is made
+// afresh), it is a g() that always makes what is in it.
+kept(_ctx: ptr, name: string, version: string, draw: fn) -> ptr {
+    scene = node_scene(_ctx)
+    s = scene as *VgScene
+    if s.deferred == 0 || s.keeping == 1 || s.nodes != null {
+        n0 = g(_ctx)
+        draw(n0)
+        return n0
+    }
+    if s.kepts == null { s.kepts = list.new() }
+    if s.groups == null { s.groups = list.new() }
+    for (i = 0; i < list.size(s.kepts); i++) {
+        it, _ = list.get(s.kepts, i)
+        k = it as *VgKept
+        if string.equals(k.name, name) == 0 || k.shown == 1 { continue }
+        if string.equals(k.version, version) == 0 {
+            _free_kept(k)
+            list.remove(s.kepts, i)
+            break
+        }
+        k.shown = 1
+        n1 = k.node as *VgNode
+        grp = n1.group as *VgGroup
+        string_release(grp.clip)
+        string_release(grp.blend)
+        if grp.el != null { element.element_release(grp.el) }
+        grp.clip = ""
+        grp.blend = ""
+        grp.el = null
+        grp.alpha = 1.0
+        grp.alpha_set = 0
+        grp.parent = node_group(_ctx)
+        for (j = 0; j < list.size(k.groups); j++) {
+            gi, _ = list.get(k.groups, j)
+            g1 = gi as *VgGroup
+            g1.tracked = 0
+            _ = list.add(s.groups, gi)
+        }
+        for (j = 0; j < list.size(k.shapes); j++) {
+            pi, _ = list.get(k.shapes, j)
+            p1 = pi as *VgPending
+            p1.tracked = 0
+            _ = list.add(s.pending, pi)
+        }
+        return k.node
+    }
+    made = malloc(sizeof(VgKept)) as *VgKept
+    made.name = string.copy(name)
+    made.version = string.copy(version)
+    made.shown = 1
+    at_shape = list.size(s.pending)
+    at_group = list.size(s.groups)
+    at_node = 0
+    if s.recorded != null { at_node = list.size(s.recorded) }
+    at_doc = 0
+    if s.docs != null { at_doc = list.size(s.docs) }
+    made.node = g(_ctx)
+    s.keeping = 1
+    draw(made.node)
+    s.keeping = 0
+    made.shapes = _from(s.pending, at_shape, 0)
+    made.groups = _from(s.groups, at_group, 0)
+    made.nodes = _from(s.recorded, at_node, 1)
+    made.docs = _from(s.docs, at_doc, 1)
+    for (j = 0; j < list.size(made.shapes); j++) {
+        pi, _ = list.get(made.shapes, j)
+        p1 = pi as *VgPending
+        p1.kept = 1
+    }
+    for (j = 0; j < list.size(made.groups); j++) {
+        gi, _ = list.get(made.groups, j)
+        g1 = gi as *VgGroup
+        g1.kept = 1
+    }
+    _ = list.add(s.kepts, made as ptr)
+    return made.node
+}
+
+// The items of `l` from the `at`th, as a list; and off `l`, if `take`.
+_from(l: ptr, at: int, take: int) -> ptr {
+    out = list.new()
+    if l == null { return out }
+    for (i = at; i < list.size(l); i++) { it, _ = list.get(l, i); _ = list.add(out, it) }
+    if take == 1 { while list.size(l) > at { list.remove(l, list.size(l) - 1) } }
+    return out
+}
+
+_free_kept(k: *VgKept) {
+    for (i = 0; i < list.size(k.shapes); i++) { it, _ = list.get(k.shapes, i); _free_pending(it as *VgPending) }
+    for (i = 0; i < list.size(k.groups); i++) { it, _ = list.get(k.groups, i); _free_group(it as *VgGroup) }
+    for (i = 0; i < list.size(k.docs); i++) { it, _ = list.get(k.docs, i); loader.drawing_free(it) }
+    _free_items(k.nodes)
+    list.free(k.shapes)
+    list.free(k.groups)
+    list.free(k.docs)
+    list.free(k.nodes)
+    string_release(k.name)
+    string_release(k.version)
+    free(k)
+}
+
+// After the scene's own lists are cleared: forget what the last frame did not
+// show (or `all`), and have the rest wait to be asked for.
+_sweep_kepts(s: *VgScene, all: int) {
+    if s.kepts == null { return }
+    for (i = list.size(s.kepts) - 1; i >= 0; i--) {
+        it, _ = list.get(s.kepts, i)
+        k = it as *VgKept
+        if k.shown == 0 || all == 1 {
+            _free_kept(k)
+            list.remove(s.kepts, i)
+        } else {
+            k.shown = 0
+        }
+    }
+    if all == 1 { list.free(s.kepts); s.kepts = null }
 }
 
 // defs(markup) — register SVG definitions on the scene: <linearGradient>,
@@ -1162,6 +1336,11 @@ _group_set_clip(gp: ptr, ref: string) {
 defs(_ctx: ptr, markup: string) {
     scene = node_scene(_ctx)
     loader.register_defs_into(scene_ctx(scene), string.concat(string.concat("<svg><defs>", markup), "</defs></svg>"))
+    s = scene as *VgScene
+    if s.nodes == null {        // (a live region's frame is not written)
+        if s.defs_text == null { s.defs_text = list.new() }
+        _keep_text(s.defs_text, markup)
+    }
 }
 
 // css(text) — register CSS rules on the scene, as an SVG <style> would:
@@ -1175,6 +1354,11 @@ defs(_ctx: ptr, markup: string) {
 css(_ctx: ptr, text: string) {
     scene = node_scene(_ctx)
     vgcss.register_css_style(scene_ctx(scene), text)
+    s = scene as *VgScene
+    if s.nodes == null {
+        if s.css_text == null { s.css_text = list.new() }
+        _keep_text(s.css_text, text)
+    }
 }
 
 // Read a float attr recorded by a shape verb (put_f wrote the string).
@@ -1407,6 +1591,16 @@ css_id(_ctx: ptr, name: string) {
     if el != null { element.element_set_id(el, name) }
 }
 
+// css_style("fill-opacity: 0.4; font-weight: bold") — any of SVG's properties,
+// as a style="" attribute has them: for those with no verb of their own
+// (font-family, font-weight and font-style of a text, fill-opacity,
+// stroke-miterlimit...). A verb beats it, and it beats css() rules. On a g()
+// it is for all that is inside.
+css_style(_ctx: ptr, text: string) {
+    el = _style_el(_ctx)
+    if el != null { element.element_set_css(el, text) }
+}
+
 // ─── interaction modifiers ───────────────────────────────────────
 //
 // Attach an event handler / cursor / tooltip to this shape's element. The
@@ -1616,6 +1810,8 @@ record_shape(_ctx: ptr, scene: @keep ptr, kind: int, attrs: @keep ptr) -> ptr {
     p.tracked = 0
     p.group = node_group(_ctx)
     p.drawing = null
+    p.node = null
+    p.kept = 0
     _ = list.add(s.pending, p)
     n = _mk_recorded_node(scene, el) as *VgNode
     n.group = p.group
@@ -1643,6 +1839,8 @@ record_text(_ctx: ptr, scene: @keep ptr, x: float, y: float, size: float, anchor
     p.tracked = 0
     p.group = node_group(_ctx)
     p.drawing = null
+    p.node = null
+    p.kept = 0
     _ = list.add(s.pending, p)
     n = _mk_recorded_node(scene, el) as *VgNode
     n.group = p.group
@@ -1757,6 +1955,7 @@ _node_kind(k: int) -> string {
     if k == 4 { return "text" }
     if k == 7 { return "image" }
     if k == 8 { return "icon" }
+    if k == 9 { return "svg" }
     return ""     // 5/6: a group layer's begin/end markers, not nodes
 }
 
@@ -2160,6 +2359,23 @@ scene_free(scene: ptr) {
         }
     }
     if s.root != null && s.nodes == null { free(s.root) }
+    if s.kepts != null {        // (those shown have been seen to)
+        for (i = 0; i < list.size(s.kepts); i++) {
+            it, _ = list.get(s.kepts, i)
+            k = it as *VgKept
+            if k.shown == 1 { continue }
+            for (j = 0; j < list.size(k.shapes); j++) {
+                pi, _ = list.get(k.shapes, j)
+                p1 = pi as *VgPending
+                element.element_release_closures(p1.element)
+            }
+            for (j = 0; j < list.size(k.groups); j++) {
+                gi, _ = list.get(k.groups, j)
+                g1 = gi as *VgGroup
+                if g1.el != null { element.element_release_closures(g1.el) }
+            }
+        }
+    }
     ctx = s.ctx
     scene_free_recording(scene)
     for (i = 0; i < context.binding_regions_count(ctx); i++) {
@@ -2178,6 +2394,12 @@ context_free(ctx: ptr) {
     loader.ctx_free_defs(ctx)
 }
 
+_free_docs(s: *VgScene) {
+    if s.docs == null { return }
+    for (i = 0; i < list.size(s.docs); i++) { it, _ = list.get(s.docs, i); loader.drawing_free(it) }
+    list.clear(s.docs)
+}
+
 // Free a per-frame recording sub-scene: every pending (attrs map, element,
 // owned text string), every tracked VgNode, the pending/node lists, and the
 // scene itself. This is the other half of render_one_draw's fresh-scene-per-
@@ -2193,11 +2415,7 @@ scene_free_recording(scene: ptr) {
         while i < n {
             item, _ = list.get(s.pending, i)
             pend = item as *VgPending
-            if pend.attrs != null { map.free(pend.attrs) }
-            if pend.kind == 4 { string_release(pend.content); string_release(pend.anchor) }
-            if pend.kind == 3 && string.length(pend.content) > 0 { string_release(pend.content) }
-            _shape_el_free(pend.element)
-            free(item)
+            if pend.kept == 0 { _free_pending(pend) }
             i = i + 1
         }
         list.free(s.pending)
@@ -2221,6 +2439,11 @@ scene_free_recording(scene: ptr) {
         _free_items(s.recorded)
         list.free(s.recorded)
     }
+    _free_docs(s)
+    if s.docs != null { list.free(s.docs) }
+    _sweep_kepts(s, 1)
+    if s.defs_text != null { list.free(s.defs_text) }
+    if s.css_text != null { list.free(s.css_text) }
     free(scene)
 }
 
@@ -2238,17 +2461,15 @@ scene_clear(scene: ptr) {
         while i < n {
             item, _ = list.get(s.pending, i)
             pend = item as *VgPending
-            if pend.attrs != null { map.free(pend.attrs) }
-            if pend.kind == 4 { string_release(pend.content); string_release(pend.anchor) }
-            if pend.kind == 3 && string.length(pend.content) > 0 { string_release(pend.content) }
-            _shape_el_free(pend.element)
-            free(item)
+            if pend.kept == 0 { _free_pending(pend) }
             i = i + 1
         }
         list.clear(s.pending)
     }
     _free_groups(s)
     _free_items(s.recorded)
+    _free_docs(s)
+    _sweep_kepts(s, 0)
     tr = context.ctx_tracked_elements(s.ctx)
     if tr != null { list.clear(tr) }
 }
@@ -2437,6 +2658,10 @@ _flush_one_body(ctx: ptr, be: ptr, p: ptr, es: ptr) {
     if pend.kind == 7 {
         if glass != null { _glass_draw(be, el, glass) }
         raster.draw_image_el(ctx, be, a, el)
+        return
+    }
+    if pend.kind == 9 {
+        loader.drawing_node_paint(pend.drawing, ctx, be, pend.node)
         return
     }
     if pend.kind == 8 {
@@ -2665,41 +2890,27 @@ _text_of(pend: *VgPending) -> string {
     return pend.content
 }
 
-// The element's transform (its own composed with its groups') as an attr
-// for a rebuilt <text>, or "". Text is flushed by rebuilding it rather than
-// through apply_cached_style, which is where every other shape's transform
-// is folded in, so without this a text in a translated group stayed where
-// it was made while the rest of its group moved.
-_transform_attr(pend: *VgPending) -> string {
-    tf = element.element_last_transform(pend.element)
-    if string.length(tf) == 0 { return "" }
-    return string.concat("' transform='", tf)
+// A <text> for shape_text, which takes a node. Made, not parsed from SVG put
+// together round it: a label with a `<` in it is a label.
+_text_node(x: float, y: float, size: float, anchor: string, content: string) -> ptr {
+    node_h = parser.text_node(content)
+    a = parser.node_attrs(node_h)
+    put_f(a, "x", x)
+    put_f(a, "y", y)
+    if size > 0.0 { put_f(a, "font-size", size) }
+    if string.length(anchor) > 0 { _ = map.put(a, "text-anchor", string.copy(anchor)) }
+    return node_h
 }
 
 // Emit one <text> at (x,y) in `fill`, reusing pend's font/anchor/content.
 _emit_text(ctx: ptr, be: ptr, pend: *VgPending, x: float, y: float, fill: string) {
-    s = "<svg><text x='"
-    s = string.concat(s, string.from_float(x))
-    s = string.concat(s, "' y='")
-    s = string.concat(s, string.from_float(y))
-    if pend.font_size > 0.0 {
-        s = string.concat(s, "' font-size='")
-        s = string.concat(s, string.from_float(pend.font_size))
-    }
-    s = string.concat(s, "' fill='")
-    s = string.concat(s, fill)
-    if string.length(pend.anchor) > 0 {
-        s = string.concat(s, "' text-anchor='")
-        s = string.concat(s, pend.anchor)
-    }
-    s = string.concat(s, _transform_attr(pend))
-    s = string.concat(s, "'>")
-    s = string.concat(s, _text_of(pend))
-    s = string.concat(s, "</text></svg>")
-    root = parser.parse_svg(s)
-    node_h = parser.node_child_at(root, 0)
+    node_h = _text_node(x, y, pend.font_size, pend.anchor, _text_of(pend))
+    a = parser.node_attrs(node_h)
+    _ = map.put(a, "fill", fill)
+    tf = element.element_last_transform(pend.element)
+    if string.length(tf) > 0 { _ = map.put(a, "transform", tf) }
     element.element_release(shapes.shape_text(ctx, be, node_h))
-    parser.node_free(root)
+    parser.node_free(node_h)
 }
 
 // A text's canvas-px bounds, as shape_text will draw it: the anchor point
@@ -2712,13 +2923,38 @@ _text_bounds(ctx: ptr, pend: *VgPending, el: ptr, tx: float, ty: float) {
     fs = pend.font_size
     if fs <= 0.0 { fs = 16.0 }
     size = rendering.map_length(ctx, fs) * xf.affine_average_scale_p(rendering.current_transform(ctx))
+    turn = xf.affine_turn_p(rendering.current_transform(ctx))
     pt_x, pt_y = rendering.map_xy(ctx, tx, ty)
     if string.length(tf) > 0 { rendering.pop_transform(ctx) }
     w = text_width(size, _text_of(pend))
-    x = pt_x
-    if string.equals(pend.anchor, "middle") == 1 { x = x - w / 2.0 }
-    if string.equals(pend.anchor, "end") == 1 { x = x - w }
-    element.element_set_bounds(el, x, pt_y - host.font_ascent(size), w, host.font_height(size))
+    off = 0.0        // where it starts on its line, from its anchor
+    if string.equals(pend.anchor, "middle") == 1 { off = 0.0 - w / 2.0 }
+    if string.equals(pend.anchor, "end") == 1 { off = 0.0 - w }
+    up = 0.0 - host.font_ascent(size)
+    h = host.font_height(size)
+    if turn == 0.0 {
+        element.element_set_bounds(el, pt_x + off, pt_y + up, w, h)
+        return
+    }
+    // Turned: the box round its four corners.
+    c = math.cos(turn * math.deg_to_rad())
+    s = math.sin(turn * math.deg_to_rad())
+    x0 = 0.0
+    y0 = 0.0
+    x1 = 0.0
+    y1 = 0.0
+    for (i = 0; i < 4; i++) {
+        lx = off + w * (i % 2)
+        ly = up + h * (i / 2)
+        qx = pt_x + lx * c - ly * s
+        qy = pt_y + lx * s + ly * c
+        if i == 0 { x0 = qx; x1 = qx; y0 = qy; y1 = qy }
+        if qx < x0 { x0 = qx }
+        if qx > x1 { x1 = qx }
+        if qy < y0 { y0 = qy }
+        if qy > y1 { y1 = qy }
+    }
+    element.element_set_bounds(el, x0, y0, x1 - x0, y1 - y0)
 }
 
 flush_text(ctx: ptr, be: ptr, p: ptr) {
@@ -2742,45 +2978,12 @@ flush_text(ctx: ptr, be: ptr, p: ptr) {
             ty + element.element_shadow_dy(el),
             element.element_shadow_color(el))
     }
-    s = "<svg><text x='"
-    s = string.concat(s, string.from_float(tx))
-    s = string.concat(s, "' y='")
-    s = string.concat(s, string.from_float(ty))
-    if pend.font_size > 0.0 {
-        s = string.concat(s, "' font-size='")
-        s = string.concat(s, string.from_float(pend.font_size))
-    }
-    fillc = element.element_last_fill(el)
-    if string.length(fillc) > 0 {
-        s = string.concat(s, "' fill='")
-        s = string.concat(s, fillc)
-    }
-    // Cached stroke from a vg.stroke() modifier on the text element — the
-    // deferred path rebuilds the <text> from scratch, so (like fill) the
-    // stroke must be re-emitted or it's lost (the transpiler emits
-    // vg.text_sized + vg.stroke for SVG stroke-on-<text>, e.g. bloglines).
-    if element.element_has_stroke(el) == 1 {
-        sc = element.element_last_stroke_color(el)
-        if string.length(sc) > 0 {
-            s = string.concat(s, "' stroke='")
-            s = string.concat(s, sc)
-            sw = element.element_last_stroke_width(el)
-            s = string.concat(s, "' stroke-width='")
-            s = string.concat(s, string.from_float(sw))
-        }
-    }
-    if string.length(pend.anchor) > 0 {
-        s = string.concat(s, "' text-anchor='")
-        s = string.concat(s, pend.anchor)
-    }
-    s = string.concat(s, _transform_attr(pend))
-    s = string.concat(s, "'>")
-    s = string.concat(s, _text_of(pend))
-    s = string.concat(s, "</text></svg>")
-    root = parser.parse_svg(s)
-    node_h = parser.node_child_at(root, 0)
+    node_h = _text_node(tx, ty, pend.font_size, pend.anchor, _text_of(pend))
+    // Its own fill, stroke, opacity, transform and class, as every other
+    // shape's: the text is made again here at each paint.
+    apply_cached_style(parser.node_attrs(node_h), el)
     element.element_release(shapes.shape_text(ctx, be, node_h))
-    parser.node_free(root)
+    parser.node_free(node_h)
 }
 
 // Write the element's cached fill/stroke/opacity as presentation attrs.
@@ -2832,10 +3035,680 @@ apply_cached_style(a: ptr, el: ptr) {
     if string.length(cls) > 0 {
         _ = map.put(a, "class", cls)
     }
+    own = element.element_last_css(el)
+    if string.length(own) > 0 { _ = map.put(a, "style", own) }
     eid = element.element_last_id(el)
     if string.length(eid) > 0 {
         _ = map.put(a, "id", eid)
     }
+}
+
+// ─── a scene as SVG, and SVG as a scene ──────────────────────────
+
+struct SvgOut {
+    sb: ptr
+    defs: ptr       // strbuilder: what was put there for it, a clip_rect's outline
+    n: int          // how many
+    known: string   // the scene's own definitions as text
+    css: int        // 1: the scene has CSS, which a shape's own look is to beat
+    left: string    // what SVG has no word for, and was left out
+}
+
+// scene_svg(scene) -> (svg, note) — the scene as an SVG document, for a file
+// or another program: its groups nested as they were made, css_id as id,
+// css_class as class, a tooltip as <title>, a binding as it last was. The note
+// says what was left out (a live region's drawing, backdrop_blur, a picture
+// not loaded), "" when nothing was. Handlers go without being named. A group
+// with no shape in it is not written. ("", why) for a scene that is not kept:
+// an eager one draws as it is told and forgets.
+scene_svg(scene: ptr) -> (string, string) {
+    s = scene as *VgScene
+    if s.deferred == 0 { return "", "the scene is not kept" }
+    o = malloc(sizeof(SvgOut)) as *SvgOut
+    o.sb = strbuilder.new(4096)
+    o.defs = strbuilder.new(256)
+    o.n = 0
+    o.css = 0
+    if s.css_text != null { if list.size(s.css_text) > 0 { o.css = 1 } }
+    o.left = ""
+    if s.live_regions != null { if list.size(s.live_regions) > 0 { _left_out(o, "what a live region draws") } }
+
+    head = strbuilder.new(1024)
+    _svg_definitions(s, head)
+    o.known = strbuilder.finish(head)
+
+    open = list.new()       // the groups open here, outermost first; null for
+    n = 0                   // a group_begin's
+    if s.pending != null { n = list.size(s.pending) }
+    for (i = 0; i < n; i++) {
+        item, _ = list.get(s.pending, i)
+        p = item as *VgPending
+        if p.kind == 6 {
+            while list.size(open) > 0 {
+                top, _t = list.get(open, list.size(open) - 1)
+                _svg_close(o, open)
+                if top == null { break }
+            }
+            continue
+        }
+        _svg_groups(o, open, p.group)
+        if p.kind == 5 {
+            _svg_pad(o.sb, list.size(open) + 1)
+            _ = strbuilder.append(o.sb, "<g opacity=\"${p.tx}\">\n")
+            _ = list.add(open, null)
+            continue
+        }
+        _svg_shape(o, p, list.size(open) + 1)
+    }
+    while list.size(open) > 0 { _svg_close(o, open) }
+    list.free(open)
+
+    body = strbuilder.finish(o.sb)
+    made = strbuilder.finish(o.defs)
+    m = context.ctx_mapping(s.ctx)
+    out = strbuilder.new(string.length(body) + string.length(made) + string.length(o.known) + 512)
+    _ = strbuilder.append(out, "<svg xmlns=\"http://www.w3.org/2000/svg\"")
+    if string.contains(body, "xlink:") == 1 || string.contains(o.known, "xlink:") == 1 {
+        _ = strbuilder.append(out, " xmlns:xlink=\"http://www.w3.org/1999/xlink\"")
+    }
+    w = context.mapping_vb_width(m)
+    h = context.mapping_vb_height(m)
+    _ = strbuilder.append(out, " viewBox=\"${context.mapping_vb_min_x(m)} ${context.mapping_vb_min_y(m)} ${w} ${h}\" width=\"${w}\" height=\"${h}\">\n")
+    if o.css == 1 {
+        _ = strbuilder.append(out, "  <style>")
+        text = ""
+        for (i = 0; i < list.size(s.css_text); i++) {
+            it, _ = list.get_string(s.css_text, i)
+            if i > 0 { text = "${text}\n" }
+            text = "${text}${it}"
+        }
+        if string.contains(text, "<") == 1 || string.contains(text, "&") == 1 { text = "<![CDATA[${text}]]>" }
+        _ = strbuilder.append(out, text)
+        _ = strbuilder.append(out, "</style>\n")
+    }
+    if string.length(o.known) > 0 || string.length(made) > 0 {
+        _ = strbuilder.append(out, "  <defs>\n")
+        _ = strbuilder.append(out, o.known)
+        _ = strbuilder.append(out, made)
+        _ = strbuilder.append(out, "  </defs>\n")
+    }
+    _ = strbuilder.append(out, body)
+    _ = strbuilder.append(out, "</svg>\n")
+    note = o.left
+    free(o)
+    return strbuilder.finish(out), note
+}
+
+_left_out(o: *SvgOut, what: string) {
+    if string.contains(o.left, what) == 1 { return }
+    if string.length(o.left) > 0 { o.left = string.copy("${o.left}, ${what}") } else { o.left = string.copy(what) }
+}
+
+_svg_pad(sb: ptr, n: int) { for (i = 0; i < n; i++) { _ = strbuilder.append(sb, "  ") } }
+
+// The scene's definitions, a line each: of two with one id, the later.
+_svg_definitions(s: *VgScene, sb: ptr) {
+    if s.defs_text == null { return }
+    said = map.new()
+    roots = list.new()
+    for (i = list.size(s.defs_text) - 1; i >= 0; i--) {
+        it, _ = list.get_string(s.defs_text, i)
+        root = parser.parse_svg("<svg>${it}</svg>")
+        _ = list.add(roots, root)
+        for (k = 0; k < parser.node_child_count(root); k++) {
+            c = parser.node_child_at(root, k)
+            if parser.node_has_attr(c, "id") == 0 { continue }
+            id = parser.node_attr(c, "id")
+            if map.has(said, id) == 0 { _ = map.put(said, id, "${i}") }
+        }
+    }
+    for (i = 0; i < list.size(s.defs_text); i++) {
+        root, _ = list.get(roots, list.size(s.defs_text) - 1 - i)
+        for (k = 0; k < parser.node_child_count(root); k++) {
+            c = parser.node_child_at(root, k)
+            if parser.node_has_attr(c, "id") == 1 {
+                by, _b = map.get_string(said, parser.node_attr(c, "id"))
+                if string.equals(by, "${i}") == 0 { continue }
+            }
+            writer.node_svg(sb, c, 2)
+        }
+        parser.node_free(root)
+    }
+    list.free(roots)
+    map.free(said)
+}
+
+_svg_close(o: *SvgOut, open: ptr) {
+    _svg_pad(o.sb, list.size(open))
+    _ = strbuilder.append(o.sb, "</g>\n")
+    list.remove(open, list.size(open) - 1)
+}
+
+// Close and open groups, until those open are the ones `gp` is in.
+_svg_groups(o: *SvgOut, open: ptr, gp: ptr) {
+    want = list.new()
+    at = gp
+    while at != null {
+        _ = list.add(want, at)
+        grp = at as *VgGroup
+        at = grp.parent
+    }
+    n = list.size(want)
+    k = 0               // how many of them are open
+    keep = 0
+    while keep < list.size(open) {
+        it, _ = list.get(open, keep)
+        if it != null {
+            if k == n { break }
+            w, _w = list.get(want, n - 1 - k)
+            if w != it { break }
+            k = k + 1
+        }
+        keep = keep + 1
+    }
+    while list.size(open) > keep { _svg_close(o, open) }
+    while k < n {
+        w, _w = list.get(want, n - 1 - k)
+        _svg_open(o, w as *VgGroup, list.size(open) + 1)
+        _ = list.add(open, w)
+        k = k + 1
+    }
+    list.free(want)
+}
+
+_svg_open(o: *SvgOut, grp: *VgGroup, indent: int) {
+    a = map.new()
+    hidden = 0
+    if grp.el != null {
+        apply_cached_style(a, grp.el)
+        hidden = 1 - element.element_is_visible(grp.el)
+    }
+    if grp.alpha_set == 1 { _ = map.put(a, "opacity", string.from_float(grp.alpha)) }
+    _svg_pad(o.sb, indent)
+    _ = strbuilder.append(o.sb, "<g")
+    _svg_look(o, a, grp.clip, grp.blend, "", hidden)
+    _ = strbuilder.append(o.sb, ">\n")
+    map.free(a)
+}
+
+// id, class, the look and the transform, each where a reader looks for it.
+_svg_look(o: *SvgOut, a: ptr, clip: string, mix: string, filter: string, hidden: int) {
+    _svg_attr(o.sb, a, "id")
+    _svg_attr(o.sb, a, "class")
+    css = ""
+    keys = ["fill", "fill-rule", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset", "opacity"]
+    for (i = 0; i < 9; i++) {
+        if o.css == 1 {
+            v, _ = map.get_string(a, keys[i])
+            if v != null { css = "${css};${keys[i]}:${v}" }
+        } else {
+            _svg_attr(o.sb, a, keys[i])
+        }
+    }
+    _svg_attr(o.sb, a, "transform")
+    if string.length(clip) > 0 { _ = strbuilder.append(o.sb, " clip-path=\"${_svg_clip(o, clip)}\"") }
+    if hidden == 1 { _ = strbuilder.append(o.sb, " display=\"none\"") }
+    if string.length(mix) > 0 { css = "${css};mix-blend-mode:${mix}" }
+    if string.length(filter) > 0 { css = "${css};filter:${filter}" }
+    own, _o = map.get_string(a, "style")
+    if own != null { css = "${css}${_svg_tidy(own)}" }
+    if string.length(css) > 0 {
+        _ = strbuilder.append(o.sb, " style=\"${writer.esc(string.substring(css, 1, string.length(css)))}\"")
+    }
+}
+
+// css_style's text with no blanks between its parts, a ";" before each.
+_svg_tidy(text: string) -> string {
+    parts = string.split(text, ";")
+    out = ""
+    for (i = 0; i < string.array_size(parts); i++) {
+        part = string.array_get(parts, i)
+        at = string.index_of(part, ":")
+        if at < 1 { continue }
+        out = "${out};${string.trim(string.substring(part, 0, at))}:${string.trim(string.substring(part, at + 1, string.length(part)))}"
+    }
+    string.array_free(parts)
+    return out
+}
+
+_svg_attr(sb: ptr, a: ptr, key: string) {
+    v, _ = map.get_string(a, key)
+    if v != null { _ = strbuilder.append(sb, " ${key}=\"${writer.esc(v)}\"") }
+}
+
+// A clip by name as it is; an outline as a <clipPath> of its own.
+_svg_clip(o: *SvgOut, ref: string) -> string {
+    if string.starts_with(ref, "url(") == 1 { return writer.esc(ref) }
+    id = ""
+    while string.length(id) == 0 || string.contains(o.known, "\"${id}\"") == 1 {
+        o.n = o.n + 1
+        id = "clip-${o.n}"
+    }
+    _ = strbuilder.append(o.defs, "    <clipPath id=\"${id}\">\n      <path d=\"${writer.esc(ref)}\"/>\n    </clipPath>\n")
+    return "url(#${id})"
+}
+
+_svg_shape(o: *SvgOut, p: *VgPending, indent: int) {
+    el = p.element
+    if p.kind == 9 {
+        // As it was read: whatever this is, the scene has no word for it.
+        writer.node_svg(o.sb, p.node, indent)
+        return
+    }
+    if element.element_backdrop(el) > 0.0 { _left_out(o, "backdrop_blur") }
+    a = map.new()
+    apply_cached_style(a, el)
+    hidden = 1 - element.element_is_visible(el)
+    filter = ""
+    if element.element_shadow_on(el) == 1 && p.kind != 2 && p.kind < 5 {
+        filter = "drop-shadow(${element.element_shadow_color(el)} ${element.element_shadow_dx(el)}px ${element.element_shadow_dy(el)}px ${element.element_shadow_sigma(el)}px)"
+    }
+    clip = element.element_last_clip(el)
+    mix = element.element_blend(el)
+
+    if p.kind == 8 {
+        _svg_icon(o, p, a, clip, mix, hidden, indent)
+        map.free(a)
+        return
+    }
+    geo = map.new()
+    if p.attrs != null {
+        _svg_copy(geo, p.attrs)
+        if element.element_pos_binding(el) != null { sync_attrs_from_geo(geo, el, p.kind) }
+    }
+    names = ["circle", "rect", "line", "path", "text", "", "", "image"]
+    tag = names[p.kind]
+    words = ""
+    if p.kind == 4 {
+        tx = p.tx
+        ty = p.ty
+        if element.element_text_moved(el) == 1 {
+            tx = element.element_geo0(el)
+            ty = element.element_geo1(el)
+        }
+        put_f(geo, "x", tx)
+        put_f(geo, "y", ty)
+        if p.font_size > 0.0 { put_f(geo, "font-size", p.font_size) }
+        if string.length(p.anchor) > 0 { _ = map.put(geo, "text-anchor", p.anchor) }
+        words = writer.esc(_text_of(p))
+    }
+    if p.kind == 7 {
+        pix = element.element_raster_pixels(el)
+        if pix == null {
+            _left_out(o, "a picture that is not loaded")
+            map.free(a)
+            map.free(geo)
+            return
+        }
+        map.remove(a, "fill")
+        fit = element.element_raster_fit(el)
+        if fit == element.RASTER_STRETCH { _ = map.put(geo, "preserveAspectRatio", "none") }
+        if fit == element.RASTER_COVER { _ = map.put(geo, "preserveAspectRatio", "xMidYMid slice") }
+        if fit == element.RASTER_ORIGINAL { _left_out(o, "image_fit(\"original\")") }
+        if element.element_raster_pixelated(el) == 1 { _ = map.put(geo, "image-rendering", "pixelated") }
+        _ = map.put(geo, "href", writer.image_uri(pix, element.element_raster_w(el), element.element_raster_h(el)))
+    }
+    _svg_pad(o.sb, indent)
+    _ = strbuilder.append(o.sb, "<${tag}")
+    order = ["cx", "cy", "r", "x", "y", "width", "height", "rx", "x1", "y1", "x2", "y2", "d", "font-size", "text-anchor", "preserveAspectRatio", "image-rendering", "href"]
+    for (i = 0; i < 18; i++) { _svg_attr(o.sb, geo, order[i]) }
+    _svg_look(o, a, clip, mix, filter, hidden)
+    map.free(a)
+    map.free(geo)
+    tip = element.element_tooltip(el)
+    if string.length(tip) > 0 { words = "<title>${writer.esc(tip)}</title>${words}" }
+    if string.length(words) > 0 || p.kind == 4 {
+        _ = strbuilder.append(o.sb, ">${words}</${tag}>\n")
+    } else {
+        _ = strbuilder.append(o.sb, "/>\n")
+    }
+}
+
+// The geometry a verb recorded, without the look a paint has put with it.
+_svg_copy(dst: ptr, src: ptr) {
+    keys = ["cx", "cy", "r", "x", "y", "width", "height", "rx", "x1", "y1", "x2", "y2", "d"]
+    for (i = 0; i < 13; i++) {
+        v, _ = map.get_string(src, keys[i])
+        if v != null { _ = map.put(dst, keys[i], v) }
+    }
+}
+
+// An icon: its drawing in a group that puts it in its box, and in its colour.
+_svg_icon(o: *SvgOut, p: *VgPending, a: ptr, clip: string, mix: string, hidden: int, indent: int) {
+    if p.drawing == null { return }
+    dw = loader.drawing_w(p.drawing)
+    dh = loader.drawing_h(p.drawing)
+    x = attr_f(p.attrs, "x")
+    y = attr_f(p.attrs, "y")
+    w = attr_f(p.attrs, "width")
+    h = attr_f(p.attrs, "height")
+    s = math.min_float(w / dw, h / dh)
+    vx = loader.drawing_x(p.drawing)
+    vy = loader.drawing_y(p.drawing)
+    place = "translate(${x + (w - dw * s) / 2.0} ${y + (h - dh * s) / 2.0}) scale(${s})"
+    if vx != 0.0 || vy != 0.0 { place = "${place} translate(${0.0 - vx} ${0.0 - vy})" }
+    own, _ = map.get_string(a, "transform")
+    if own != null { place = "${own} ${place}" }
+    _ = map.put(a, "transform", place)
+    if string.length(clip) > 0 { _left_out(o, "an icon's clip_path") }
+    cut = ""
+    if loader.drawing_spills(p.drawing) == 1 {
+        cut = "M ${vx} ${vy} L ${vx + dw} ${vy} L ${vx + dw} ${vy + dh} L ${vx} ${vy + dh} Z"
+    }
+    colour = element.element_last_fill(p.element)
+    _svg_pad(o.sb, indent)
+    _ = strbuilder.append(o.sb, "<g")
+    _svg_look(o, a, cut, mix, "", hidden)
+    _ = strbuilder.append(o.sb, ">\n")
+    root = loader.drawing_root(p.drawing)
+    for (i = 0; i < parser.node_child_count(root); i++) {
+        writer.tint_svg(o.sb, parser.node_child_at(root, i), indent + 1, colour)
+    }
+    _svg_pad(o.sb, indent)
+    _ = strbuilder.append(o.sb, "</g>\n")
+}
+
+// load_svg_into(node, svg) -> "" or why not — what is in an SVG document as
+// shapes of this scene, in the node's place: a g() for a <g>, with its id
+// (css_id), class, look and transform, and a shape for a shape, to be changed
+// as any other and written again by scene_svg. Where loader.load_svg draws and
+// forgets, this keeps. In the document's own units, its view box not applied:
+// put it in a g() with a transform() to fit it to a place.
+//
+//   g() { transform("translate(20 20) scale(0.5)");  e = load_svg_into(svg) }
+//
+// Its <style> and definitions become the scene's, as css() and defs() would
+// make them: two documents that use one id or class for two things are better
+// drawn as icon()s. What the scene has no verb for (<use>, <image>, a text
+// with <tspan>s, anything masked, filtered or with markers) is kept and drawn
+// as it is written, in its place among the others.
+load_svg_into(_ctx: ptr, svg: string) -> string {
+    scene = node_scene(_ctx)
+    if scene_is_deferred(scene) == 0 { return "the scene is not kept" }
+    doc = loader.drawing_open(svg)
+    if doc == null { return "not an SVG with a size" }
+    s = scene as *VgScene
+    if s.docs == null { s.docs = list.new() }
+    _ = list.add(s.docs, doc)
+    root = loader.drawing_root(doc)
+    loader.drawing_define_into(doc, s.ctx)
+    _svg_defs_in(s, root, root, 1)
+    at = _ctx
+    if _svg_has_look(root) == 1 {
+        at = g(_ctx)
+        _svg_style_in(at, doc, root, 1)
+    }
+    for (i = 0; i < parser.node_child_count(root); i++) { _svg_node_in(at, doc, parser.node_child_at(root, i), 0) }
+    return ""
+}
+
+// Keep the document's definitions, for scene_svg, and its CSS.
+_svg_defs_in(s: *VgScene, root: ptr, node: ptr, top: int) {
+    for (i = 0; i < parser.node_child_count(node); i++) {
+        c = parser.node_child_at(node, i)
+        tag = parser.node_tag(c)
+        if string.equals(tag, "style") == 1 {
+            if s.css_text == null { s.css_text = list.new() }
+            _keep_text(s.css_text, string.trim(parser.node_text(c)))
+            continue
+        }
+        if string.equals(tag, "defs") == 1 {
+            _svg_defs_in(s, root, c, 2)
+            continue
+        }
+        if top == 2 || _svg_defines(tag) == 1 {
+            // (drawn away from where it is, it inherits from the root, which
+            // is a g() here: it says so itself)
+            if string.contains(" mask marker pattern clipPath ", " ${tag} ") == 1 { _svg_inherit(c, root) }
+            sb = strbuilder.new(256)
+            writer.node_svg(sb, c, 0)
+            if s.defs_text == null { s.defs_text = list.new() }
+            _keep_text(s.defs_text, strbuilder.finish(sb))
+            continue
+        }
+        if string.equals(tag, "text") == 0 { _svg_defs_in(s, root, c, 0) }
+    }
+}
+
+_svg_inherit(node: ptr, root: ptr) {
+    a = parser.node_attrs(node)
+    own = utils.parse_style_attr(parser.node_attr(node, "style"))
+    above = utils.parse_style_attr(parser.node_attr(root, "style"))
+    keys = ["fill", "fill-rule", "fill-opacity", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-opacity", "stroke-miterlimit", "font-size", "font-family", "text-anchor"]
+    for (i = 0; i < 13; i++) {
+        if string.length(_svg_says(a, own, keys[i])) > 0 { continue }
+        v = _svg_says(parser.node_attrs(root), above, keys[i])
+        if string.length(v) > 0 { _ = map.put(a, keys[i], v) }
+    }
+    map.free(own)
+    map.free(above)
+}
+
+// (the same again is the one there is)
+_keep_text(l: ptr, t: string) {
+    if string.length(t) == 0 { return }
+    for (i = 0; i < list.size(l); i++) {
+        it, _ = list.get_string(l, i)
+        if string.equals(it, t) == 1 { return }
+    }
+    _ = list.add(l, string.copy(t))
+}
+
+_svg_defines(tag: string) -> int {
+    return string.contains(" linearGradient radialGradient filter clipPath mask marker pattern symbol style defs ", " ${tag} ")
+}
+
+_svg_has_look(node: ptr) -> int {
+    keys = ["id", "class", "style", "transform", "clip-path", "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-opacity", "opacity", "font-size", "font-family", "text-anchor", "stroke-miterlimit"]
+    for (i = 0; i < 19; i++) { if parser.node_has_attr(node, keys[i]) == 1 { return 1 } }
+    return 0
+}
+
+// `marked`: 1 inside a group that has markers for the lines in it.
+_svg_node_in(at: ptr, doc: @keep ptr, node: @keep ptr, marked: int) {
+    tag = parser.node_tag(node)
+    if string.length(tag) == 0 || string.starts_with(tag, "#") == 1 || _svg_defines(tag) == 1 { return }
+    if string.contains(" title desc metadata ", " ${tag} ") == 1 { return }
+    a = parser.node_attrs(node)
+    if _svg_own(doc, node, "mask") == 0 && _svg_own(doc, node, "display") == 0 && _svg_own(doc, node, "visibility") == 0 {
+        arrows = marked
+        if loader.drawing_has_markers(doc) == 1 {
+            if _svg_own(doc, node, "marker") + _svg_own(doc, node, "marker-start") + _svg_own(doc, node, "marker-mid") + _svg_own(doc, node, "marker-end") > 0 { arrows = 1 }
+        }
+        f = loader.drawing_property(doc, node, "filter")
+        if string.equals(tag, "g") == 1 && string.length(f) == 0 {
+            into = g(at)
+            _svg_style_in(into, doc, node, 1)
+            for (i = 0; i < parser.node_child_count(node); i++) { _svg_node_in(into, doc, parser.node_child_at(node, i), arrows) }
+            return
+        }
+        made = null
+        sh, sc, sx, sy, sb = _svg_shadow(f)
+        if string.length(f) == 0 || sh == 1 { made = _svg_shape_in(at, node, tag, a, arrows) }
+        if made != null {
+            _svg_style_in(made, doc, node, 0)
+            if sh == 1 { shadow(made, sx, sy, sb, sc) }
+            for (i = 0; i < parser.node_child_count(node); i++) {
+                c = parser.node_child_at(node, i)
+                if string.equals(parser.node_tag(c), "title") == 1 { tooltip(made, parser.node_text(c)) }
+            }
+            return
+        }
+    }
+    s = node_scene(at) as *VgScene
+    _n = record_shape(at, s as ptr, 9, map.new())
+    it, _ = list.get(s.pending, list.size(s.pending) - 1)
+    p = it as *VgPending
+    p.drawing = doc
+    p.node = node
+}
+
+// 1: the element itself says something for the property, and not "none".
+_svg_own(doc: ptr, node: ptr, key: string) -> int {
+    v = loader.drawing_property(doc, node, key)
+    if string.length(v) == 0 { return 0 }
+    if string.equals(key, "display") == 1 { return string.equals(v, "none") }
+    if string.equals(key, "visibility") == 1 { return 1 - string.equals(v, "visible") }
+    return 1 - string.equals(v, "none")
+}
+
+// The one filter that is a verb: "drop-shadow(colour 2px 3px 4px)".
+_svg_shadow(f: string) -> (int, string, float, float, float) {
+    if string.starts_with(f, "drop-shadow(") == 0 || string.ends_with(f, ")") == 0 { return 0, "", 0.0, 0.0, 0.0 }
+    if string.index_of(f, "(") != 11 || string.contains(f, ") drop") == 1 { return 0, "", 0.0, 0.0, 0.0 }
+    arg = string.trim(string.substring(f, 12, string.length(f) - 1))
+    // (from its end: three lengths, and what is before them is the colour)
+    v = [0.0, 0.0, 0.0]
+    for (k = 2; k >= 0; k--) {
+        sp = string.length(arg) - 1
+        while sp >= 0 && string_char_at(arg, sp) != 32 { sp = sp - 1 }
+        if sp < 0 { return 0, "", 0.0, 0.0, 0.0 }
+        w = string.substring(arg, sp + 1, string.length(arg))
+        if string.ends_with(w, "px") == 1 { w = string.substring(w, 0, string.length(w) - 2) }
+        x, e = string.to_float(w)
+        if e != "" { return 0, "", 0.0, 0.0, 0.0 }
+        v[k] = x
+        arg = string.trim(string.substring(arg, 0, sp))
+    }
+    if string.length(arg) == 0 { return 0, "", 0.0, 0.0, 0.0 }
+    return 1, arg, v[0], v[1], v[2]
+}
+
+// The verb for a shape, and null where there is none for all it says.
+_svg_shape_in(at: ptr, node: ptr, tag: string, a: ptr, arrows: int) -> ptr {
+    keys = ["cx", "cy", "r", "x", "y", "width", "height", "rx", "ry", "x1", "y1", "x2", "y2"]
+    for (i = 0; i < 13; i++) {
+        v, _ = map.get_string(a, keys[i])
+        if v != null { if string.contains(v, "%") == 1 { return null } }
+    }
+    if string.equals(tag, "circle") == 1 { return circle(at, _svg_len(a, "cx"), _svg_len(a, "cy"), _svg_len(a, "r")) }
+    if string.equals(tag, "rect") == 1 {
+        rx = _svg_len(a, "rx")
+        ry = _svg_len(a, "ry")
+        if map.has(a, "rx") == 0 { rx = ry }
+        if map.has(a, "ry") == 0 { ry = rx }
+        if rx != ry { return null }
+        if rx > 0.0 { return rrect(at, _svg_len(a, "x"), _svg_len(a, "y"), _svg_len(a, "width"), _svg_len(a, "height"), rx) }
+        return rect(at, _svg_len(a, "x"), _svg_len(a, "y"), _svg_len(a, "width"), _svg_len(a, "height"))
+    }
+    if string.equals(tag, "ellipse") == 1 {
+        if map.has(a, "rx") == 0 || map.has(a, "ry") == 0 { return null }
+        if _svg_len(a, "rx") <= 0.0 || _svg_len(a, "ry") <= 0.0 { return null }
+        return path(at, utils.ellipse_to_path(_svg_len(a, "cx"), _svg_len(a, "cy"), _svg_len(a, "rx"), _svg_len(a, "ry")))
+    }
+    if string.equals(tag, "text") == 1 {
+        for (i = 0; i < parser.node_child_count(node); i++) {
+            t = parser.node_tag(parser.node_child_at(node, i))
+            if string.equals(t, "#text") == 0 && string.equals(t, "title") == 0 { return null }
+        }
+        if map.has(a, "dx") == 1 || map.has(a, "dy") == 1 || map.has(a, "textLength") == 1 { return null }
+        size = 0.0
+        fs, _f = map.get_string(a, "font-size")
+        if fs != null {
+            if string.contains(fs, "%") == 1 || string.contains(fs, "em") == 1 { return null }
+            size = utils.parse_length_to_px(fs)
+        }
+        anchor, _a = map.get_string(a, "text-anchor")
+        if anchor == null { anchor = "" }
+        return text_anchored(at, _svg_len(a, "x"), _svg_len(a, "y"), size, anchor, parser.node_text(node))
+    }
+    if arrows == 1 { return null }
+    if string.equals(tag, "line") == 1 { return line(at, _svg_len(a, "x1"), _svg_len(a, "y1"), _svg_len(a, "x2"), _svg_len(a, "y2")) }
+    if string.equals(tag, "path") == 1 {
+        d, _d = map.get_string(a, "d")
+        if d == null { return null }
+        return path(at, string.trim(d))
+    }
+    closed = string.equals(tag, "polygon")
+    if closed == 1 || string.equals(tag, "polyline") == 1 {
+        pts, _p = map.get_string(a, "points")
+        if pts == null { return null }
+        return path(at, utils.points_to_path(pts, closed))
+    }
+    return null
+}
+
+_svg_len(a: ptr, key: string) -> float {
+    v, _ = map.get_string(a, key)
+    if v == null { return 0.0 }
+    return utils.parse_length_to_px(v)
+}
+
+// What the element says of its look, by the verbs there are, and the rest of
+// it as css_style.
+_svg_style_in(at: ptr, doc: ptr, node: ptr, group: int) {
+    a = parser.node_attrs(node)
+    own = null
+    st, _s = map.get_string(a, "style")
+    if st != null { own = utils.parse_style_attr(st) } else { own = map.new() }
+    id, _i = map.get_string(a, "id")
+    if id != null { css_id(at, id) }
+    cls, _c = map.get_string(a, "class")
+    if cls != null { css_class(at, cls) }
+    tf, _t = map.get_string(a, "transform")
+    if tf != null { transform(at, tf) }
+
+    f = _svg_says(a, own, "fill")
+    if string.length(f) > 0 { fill(at, f) }
+    fr = _svg_says(a, own, "fill-rule")
+    if string.length(fr) > 0 { fill_rule(at, fr) }
+    rest = ""
+    sc = _svg_says(a, own, "stroke")
+    sw = _svg_says(a, own, "stroke-width")
+    if string.length(sc) > 0 && (string.length(sw) > 0 || string.equals(sc, "none") == 1) && string.contains(sw, "%") == 0 {
+        w = 1.0
+        if string.length(sw) > 0 { w = utils.parse_length_to_px(sw) }
+        stroke(at, sc, w)
+    } else {
+        // (the verb says both: one alone leaves the other to be inherited)
+        if string.length(sc) > 0 { rest = "${rest};stroke:${sc}" }
+        if string.length(sw) > 0 { rest = "${rest};stroke-width:${sw}" }
+    }
+    lc = _svg_says(a, own, "stroke-linecap")
+    if string.length(lc) > 0 { linecap(at, lc) }
+    lj = _svg_says(a, own, "stroke-linejoin")
+    if string.length(lj) > 0 { linejoin(at, lj) }
+    da = _svg_says(a, own, "stroke-dasharray")
+    dof = _svg_says(a, own, "stroke-dashoffset")
+    if string.length(da) > 0 { dash(at, da) }
+    if string.length(dof) > 0 {
+        if string.length(da) > 0 { dash_offset(at, utils.parse_length_to_px(dof)) } else { rest = "${rest};stroke-dashoffset:${dof}" }
+    }
+    op = _svg_says(a, own, "opacity")
+    if string.length(op) > 0 {
+        pc = string.ends_with(op, "%")
+        if pc == 1 { op = string.substring(op, 0, string.length(op) - 1) }
+        part, e = string.to_float(op)
+        if e == "" {
+            if pc == 1 { part = part / 100.0 }
+            opacity(at, part)
+        }
+    }
+    clip = loader.drawing_property(doc, node, "clip-path")
+    if string.starts_with(clip, "url(") == 1 { clip_path(at, clip) }
+    mix = loader.drawing_property(doc, node, "mix-blend-mode")
+    if string.length(mix) > 0 { blend(at, mix) }
+
+    keys = ["fill-opacity", "stroke-opacity", "stroke-miterlimit", "font-size", "text-anchor", "font-family", "font-weight", "font-style", "marker", "marker-start", "marker-mid", "marker-end"]
+    for (i = 0; i < 12; i++) {
+        from = a
+        if i == 8 { from = own }    // (marker="" says nothing, style="marker:" does)
+        v = _svg_says(from, own, keys[i])
+        if string.length(v) == 0 { continue }
+        // (a text's own size and anchor, as attributes, went with the verb)
+        if group == 0 && (i == 3 || i == 4) && map.has(a, keys[i]) == 1 { continue }
+        rest = "${rest};${keys[i]}:${v}"
+    }
+    if string.length(rest) > 0 { css_style(at, string.substring(rest, 1, string.length(rest))) }
+    map.free(own)
+}
+
+// What an element's attribute says, or else its style=.
+_svg_says(a: ptr, own: ptr, key: string) -> string {
+    v, _ = map.get_string(a, key)
+    if v == null { v, _ = map.get_string(own, key) }
+    if v == null { return "" }
+    return string.copy(string.trim(v))
 }
 
 // ─── helpers ─────────────────────────────────────────────────────

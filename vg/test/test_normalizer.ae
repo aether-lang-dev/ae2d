@@ -128,6 +128,25 @@ const L: int = 76
 const C: int = 67
 const Z: int = 90
 
+// Two paths that are to be read as one: the same commands and arguments.
+same(a: string, b: string) {
+    pa = normalizer.parse_path(a)
+    pb = normalizer.parse_path(b)
+    ok = 0
+    if list.size(pa) == list.size(pb) { ok = 1 }
+    for (i = 0; ok == 1 && i < list.size(pa); i++) {
+        ca, _ = list.get(pa, i)
+        cb, _ = list.get(pb, i)
+        xa = normalizer.cmd_args(ca)
+        xb = normalizer.cmd_args(cb)
+        if normalizer.cmd_type(ca) != normalizer.cmd_type(cb) || floatarr.size(xa) != floatarr.size(xb) { ok = 0 }
+        for (k = 0; ok == 1 && k < floatarr.size(xa); k++) {
+            if floatarr.get_unchecked(xa, k) != floatarr.get_unchecked(xb, k) { ok = 0 }
+        }
+    }
+    if ok == 0 { println("  FAIL: '${a}' is not read as '${b}'"); exit(1) }
+}
+
 main() {
     println("=== test_normalizer ===")
     // Guard the literal duplicates against drift.
@@ -296,5 +315,10 @@ main() {
     check_cmd("post-Z Z", nc13, 2, Z, fa0())
     check_cmd("post-Z L2", nc13, 3, L, fa2(20.0, 20.0))
 
+    // An arc's flags run together with what follows them.
+    same("M0 0a192 192 90 00162 295z", "M0 0a192 192 90 0 0 162 295z")
+    same("M0 0a1.5 1.5 0 01-1 .5 2 2 0 10.5-1", "M0 0a1.5 1.5 0 0 1 -1 .5 2 2 0 1 0 .5 -1")
+    same("M0 0A1e1 1e1 0 1110 10l5 5", "M0 0A10 10 0 1 1 10 10l5 5")
+    println("  PASS: an arc's flags need no blank after them")
     println("=== test_normalizer passed ===")
 }

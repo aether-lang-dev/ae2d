@@ -66,8 +66,6 @@ register_css_style(ctx: ptr, css_text: string) {
                 if regex.capture_count(caps) >= 3 {
                     selector_str = string.copy(regex.capture(caps, 1))
                     body_str = string.copy(regex.capture(caps, 2))
-                    string_retain(selector_str)
-                    string_retain(body_str)
                     process_rule(ctx, selector_str, body_str)
                 }
                 regex.captures_free(caps)
@@ -99,15 +97,18 @@ process_rule(ctx: ptr, selectors_str: string, body_str: string) {
         if string.length(sel) > 0 {
             // Merge into existing rules, if any.
             existing = context.get_css_rule(ctx, sel)
+            // (a map for each selector: two that shared one would each have
+            // what a later rule says of the other)
             if existing == null {
-                context.register_css_rule(ctx, sel, props)
-            } else {
-                merge_into(existing, props)
+                existing = map.new()
+                context.register_css_rule(ctx, sel, existing)
             }
+            merge_into(existing, props, 1)
         }
         i = i + 1
     }
     string_array_free(arr)
+    map.free(props)
 }
 
 // Parse a CSS declaration block body: "prop1: val1; prop2: val2; …"
@@ -146,7 +147,9 @@ parse_decl_block(body: string) -> ptr {
 // (string_array_size / string_array_get / string_array_free). The
 // qualified wrapper map.keys() returns the ptr but doesn't surface
 // the walker; reach through via the string_array_* raw externs.
-merge_into(dst: ptr, src: ptr) {
+// `own`: 1 for a dst that outlives src (the values are copied), 0 for one read
+// and freed while src stands.
+merge_into(dst: ptr, src: ptr, own: int = 0) {
     keys = map_keys_raw(src)
     if keys == null { return }
     nk = string_array_size(keys)
@@ -155,7 +158,8 @@ merge_into(dst: ptr, src: ptr) {
         k = string_array_get(keys, i)
         v, _ = map.get_string(src, k)
         if v != null {
-            e = map.put(dst, k, v)
+            e = ""
+            if own == 1 { e = map.put(dst, k, string.copy(v)) } else { e = map.put(dst, k, v) }
             if string.length(e) > 0 { }
         }
         i = i + 1

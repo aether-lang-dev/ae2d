@@ -29,12 +29,15 @@
 //     (canvas defaults: 400×400)
 
 exports ( load_svg, load_svg_default, register_defs_into,
-    drawing_open, drawing_free, ctx_free_defs, drawing_paint, drawing_w, drawing_h, drawing_spills,
+    drawing_open, drawing_free, ctx_free_defs, drawing_paint, drawing_w, drawing_h, drawing_x, drawing_y, drawing_spills,
+    drawing_root, drawing_define_into, drawing_node_paint, drawing_property, drawing_has_markers,
           svg_aspect_ratio )
 
 import std.string
 import std.map
+import std.list
 import vg.svg.parser
+import vg.svg.markers
 import vg.grammar.context
 import vg.grammar.factories
 import vg.grammar.shapes
@@ -89,9 +92,29 @@ walk_node(ctx: ptr, backend: ptr, node_h: ptr) {
         if string.equals(tag, "defs") == 1 || _is_definition(tag) == 1 { return }
     }
     // Definitions that something else draws with: never drawn themselves.
-    if string.equals(tag, "mask") == 1 || string.equals(tag, "marker") == 1 || string.equals(tag, "pattern") == 1 { return }
-    if _with_effects(ctx, backend, node_h, tag, attrs) == 1 { return }
-    _walk_plain(ctx, backend, node_h, tag, attrs)
+    if string.equals(tag, "mask") == 1 || string.equals(tag, "marker") == 1 || string.equals(tag, "pattern") == 1 || string.equals(tag, "symbol") == 1 { return }
+    if string.equals(style.own_property(ctx, attrs, tag, _attr_or(attrs, "class", ""), "display"), "none") == 1 { return }
+    // A group's opacity is of the group drawn whole: two shapes of it, one on
+    // the other, do not show through each other.
+    faint = 1.0
+    if string.equals(tag, "g") == 1 || string.equals(tag, "use") == 1 || string.equals(tag, "svg") == 1 {
+        faint = _faint(style.own_property(ctx, attrs, tag, _attr_or(attrs, "class", ""), "opacity"))
+        if faint <= 0.0 { return }
+    }
+    if faint < 1.0 { _layer_op(backend, 1, faint) }
+    if _with_effects(ctx, backend, node_h, tag, attrs) == 0 { _walk_plain(ctx, backend, node_h, tag, attrs) }
+    if faint < 1.0 { _layer_op(backend, 0, faint) }
+}
+
+// "0.5" or "50%" -> 0.5, and 1 for what is not a number.
+_faint(v: string) -> float {
+    t = string.trim(v)
+    pc = string.ends_with(t, "%")
+    if pc == 1 { t = string.substring(t, 0, string.length(t) - 1) }
+    f, err = string.to_float(t)
+    if err != "" { return 1.0 }
+    if pc == 1 { f = f / 100.0 }
+    return math.max_float(0.0, math.min_float(f, 1.0))
 }
 
 // ─── clip-path, mask and filter ──────────────────────────────────
@@ -114,13 +137,17 @@ _with_effects(ctx: ptr, backend: ptr, node_h: ptr, tag: string, attrs: ptr) -> i
     clip = _own_url(ctx, attrs, tag, cls, "clip-path")
     mask = _own_url(ctx, attrs, tag, cls, "mask")
     blur = _own_url(ctx, attrs, tag, cls, "filter")
+    blur_def = null
+    if string.length(blur) == 0 {
+        fv = style.own_property(ctx, attrs, tag, cls, "filter")
+        if string.length(fv) > 0 { blur_def = defs.filter_of_functions(ctx, fv) }
+    }
     if string.length(clip) > 0 { if context.has_clip_path(ctx, clip) == 0 { clip = "" } }
     mask_node = null
     if string.length(mask) > 0 {
         mask_node = context.get_node(ctx, mask)
         if mask_node != null { if string.equals(parser.node_tag(mask_node), "mask") == 0 { mask_node = null } }
     }
-    blur_def = null
     if string.length(blur) > 0 {
         blur_def = context.get_filter(ctx, blur)
         if blur_def != null { if defs.filter_only_blurs(blur_def) == 0 && defs.filter_steps(blur_def) == null { blur_def = null } }
@@ -128,7 +155,7 @@ _with_effects(ctx: ptr, backend: ptr, node_h: ptr, tag: string, attrs: ptr) -> i
     if string.length(clip) == 0 && mask_node == null && blur_def == null { return 0 }
 
     if string.length(clip) > 0 {
-        _layer_op(backend, 1)
+        _layer_op(backend, 1, 1.0)
         pushed = shapes.maybe_push_transform(ctx, attrs)
         has, bx, by, bw, bh = _box_of(ctx, node_h)
         clips.emit_clip_path(ctx, backend, clip, has, bx, by, bw, bh)
@@ -137,7 +164,7 @@ _with_effects(ctx: ptr, backend: ptr, node_h: ptr, tag: string, attrs: ptr) -> i
     done = 0
     if mask_node != null || blur_def != null { done = _draw_layer(ctx, backend, node_h, tag, attrs, mask_node, blur_def) }
     if done == 0 { _walk_plain(ctx, backend, node_h, tag, attrs) }
-    if string.length(clip) > 0 { _layer_op(backend, 0) }
+    if string.length(clip) > 0 { _layer_op(backend, 0, 1.0) }
     return 1
 }
 
@@ -147,9 +174,9 @@ _own_url(ctx: ptr, attrs: ptr, tag: string, cls: string, key: string) -> string 
     return utils.extract_url_id(v)
 }
 
-_layer_op(be: ptr, begin: int) {
+_layer_op(be: ptr, begin: int, alpha: float) {
     o = map.new()
-    _ = map.put(o, "alpha", "1.0")
+    _ = map.put(o, "alpha", string.from_float(alpha))
     if begin == 1 { _b = dispatch.dispatch_group_begin(be, o) } else { _e = dispatch.dispatch_group_end(be, o) }
     map.free(o)
 }
@@ -413,7 +440,10 @@ _walk_plain(ctx: ptr, backend: ptr, node_h: ptr, tag: string, attrs: ptr) {
     // ─── Group / nested-svg / unknown: descend into children ─
     is_group = 0
     if string.equals(tag, "g") == 1 { is_group = 1 }
-    if string.equals(tag, "svg") == 1 { is_group = 1 }
+    if string.equals(tag, "svg") == 1 {
+        _walk_viewport(ctx, backend, node_h, null)
+        return
+    }
     if is_group == 1 {
         // shape_group takes a `fn` body. Capture ctx/backend/node_h
         // in the inline callback so it can recurse.
@@ -440,10 +470,18 @@ _walk_plain(ctx: ptr, backend: ptr, node_h: ptr, tag: string, attrs: ptr) {
     }
     if string.equals(tag, "line") == 1 {
         _drawn(shapes.shape_line(ctx, backend, attrs))
+        if context.ctx_has_markers(ctx) == 1 {
+            x1 = rendering.parse_len_x(ctx, _attr_or(attrs, "x1", "0"))
+            y1 = rendering.parse_len_y(ctx, _attr_or(attrs, "y1", "0"))
+            x2 = rendering.parse_len_x(ctx, _attr_or(attrs, "x2", "0"))
+            y2 = rendering.parse_len_y(ctx, _attr_or(attrs, "y2", "0"))
+            _markers(ctx, backend, attrs, tag, "M ${x1} ${y1} L ${x2} ${y2}")
+        }
         return
     }
     if string.equals(tag, "path") == 1 {
         _drawn(shapes.shape_path(ctx, backend, attrs))
+        if context.ctx_has_markers(ctx) == 1 { _markers(ctx, backend, attrs, tag, _attr_or(attrs, "d", "")) }
         return
     }
 
@@ -455,11 +493,11 @@ _walk_plain(ctx: ptr, backend: ptr, node_h: ptr, tag: string, attrs: ptr) {
     if string.equals(tag, "polyline") == 1 { is_polyline = 1 }
     if string.equals(tag, "polygon")  == 1 { is_polygon = 1 }
     if is_polyline == 1 {
-        emit_poly(ctx, backend, attrs, 0)
+        emit_poly(ctx, backend, attrs, tag, 0)
         return
     }
     if is_polygon == 1 {
-        emit_poly(ctx, backend, attrs, 1)
+        emit_poly(ctx, backend, attrs, tag, 1)
         return
     }
 
@@ -527,8 +565,34 @@ _walk_plain(ctx: ptr, backend: ptr, node_h: ptr, tag: string, attrs: ptr) {
         return
     }
 
+    // The first of its children that suits who is looking.
+    if string.equals(tag, "switch") == 1 {
+        for (i = 0; i < parser.node_child_count(node_h); i++) {
+            c = parser.node_child_at(node_h, i)
+            if string.starts_with(parser.node_tag(c), "#") == 1 || _suits(parser.node_attrs(c)) == 0 { continue }
+            walk_node(ctx, backend, c)
+            return
+        }
+        return
+    }
+
     // ─── Default: unknown element → walk children ────────────────
     walk_children(ctx, backend, node_h)
+}
+
+// A <switch>'s tests. No extension is known. The languages are English's, a
+// drawing having no word of what the user reads.
+_suits(a: ptr) -> int {
+    if map.has(a, "requiredExtensions") == 1 { return 0 }
+    if map.has(a, "systemLanguage") == 0 { return 1 }
+    langs = string.split(_attr_or(a, "systemLanguage", ""), ",")
+    ok = 0
+    for (i = 0; i < string.array_size(langs); i++) {
+        l = string.to_lower(string.trim(string.array_get(langs, i)))
+        if string.equals(l, "en") == 1 || string.starts_with(l, "en-") == 1 { ok = 1 }
+    }
+    string.array_free(langs)
+    return ok
 }
 
 walk_children(ctx: ptr, backend: ptr, node_h: ptr) {
@@ -569,6 +633,75 @@ walk_defs_children(ctx: ptr, backend: ptr, node_h: ptr) {
 // index_nodes populates before the walk). If found, push the use's
 // transform with translate(x, y) after it, push the use's style
 // attrs, walk the referenced node, then pop.
+var g_using: ptr = null      // the nodes <use>s are drawing, outermost first
+
+// A <symbol>, or an <svg> inside another, as `size` (the <use>'s attributes)
+// or else its own say how large: its view box fitted to that, its shape kept
+// unless it says "none", and what is outside cut off.
+_walk_viewport(ctx: ptr, backend: ptr, node: ptr, size: ptr) {
+    a = parser.node_attrs(node)
+    w = _viewport_side(ctx, size, a, "width")
+    h = _viewport_side(ctx, size, a, "height")
+    if w <= 0.0 || h <= 0.0 { return }
+    sx = 1.0
+    sy = 1.0
+    x = 0.0
+    y = 0.0
+    ok, vx, vy, vw, vh = _four(_attr_or(a, "viewBox", ""))
+    if ok == 1 && vw > 0.0 && vh > 0.0 {
+        sx = w / vw
+        sy = h / vh
+        par = utils.parse_preserve_aspect_ratio(_attr_or(a, "preserveAspectRatio", ""))
+        if string.starts_with(string.trim(_attr_or(a, "preserveAspectRatio", "")), "none") == 0 {
+            s = math.min_float(sx, sy)
+            if string.equals(par.meet_or_slice, "slice") == 1 { s = math.max_float(sx, sy) }
+            sx = s
+            sy = s
+            if string.equals(par.align_x, "Mid") == 1 { x = (w - vw * s) / 2.0 }
+            if string.equals(par.align_x, "Max") == 1 { x = w - vw * s }
+            if string.equals(par.align_y, "Mid") == 1 { y = (h - vh * s) / 2.0 }
+            if string.equals(par.align_y, "Max") == 1 { y = h - vh * s }
+        }
+        free(par as ptr)
+        x = x - vx * sx
+        y = y - vy * sy
+    }
+    // (an <svg> has a place of its own, in a <use> too)
+    left = 0.0
+    top = 0.0
+    if string.equals(parser.node_tag(node), "svg") == 1 {
+        left = rendering.parse_len_x(ctx, _attr_or(a, "x", "0"))
+        top = rendering.parse_len_y(ctx, _attr_or(a, "y", "0"))
+    }
+    tag = parser.node_tag(node)
+    style.push_style(ctx, a, tag, _attr_or(a, "class", ""))
+    flow = style.own_property(ctx, a, tag, _attr_or(a, "class", ""), "overflow")
+    clip = 1
+    if string.equals(flow, "visible") == 1 || string.equals(flow, "auto") == 1 { clip = 0 }
+    if clip == 1 {
+        b = bbox.object_bounds(node)
+        if bbox.bounds_is_null(b) == 1 { clip = 0 }
+        free(b)
+    }
+    if clip == 1 {
+        _layer_op(backend, 1, 1.0)
+        clips.emit_clip_outline(ctx, backend, _outline(left, top, w, h))
+    }
+    rendering.push_transform_str(ctx, "matrix(${sx} 0 0 ${sy} ${x + left} ${y + top})")
+    walk_children(ctx, backend, node)
+    rendering.pop_transform(ctx)
+    if clip == 1 { _layer_op(backend, 0, 1.0) }
+    style.pop_style(ctx)
+}
+
+_viewport_side(ctx: ptr, size: ptr, own: ptr, key: string) -> float {
+    v = "100%"
+    if map.has(own, key) == 1 { v = _attr_or(own, key, v) }
+    if size != null { if map.has(size, key) == 1 { v = _attr_or(size, key, v) } }
+    if string.equals(key, "width") == 1 { return rendering.parse_len_x(ctx, v) }
+    return rendering.parse_len_y(ctx, v)
+}
+
 walk_use(ctx: ptr, backend: ptr, node_h: ptr, attrs: ptr) {
     // Get href (try xlink:href first, then plain href).
     href, _ = map.get_string(attrs, "xlink:href")
@@ -630,10 +763,163 @@ walk_use(ctx: ptr, backend: ptr, node_h: ptr, attrs: ptr) {
         rendering.push_transform_none(ctx)
     }
 
-    walk_node(ctx, backend, ref_node)
+    // (one that is being drawn already is inside itself: SVG draws none of it)
+    if g_using == null { g_using = list.new() }
+    again = 0
+    for (i = 0; i < list.size(g_using); i++) {
+        u, _u = list.get(g_using, i)
+        if u == ref_node { again = 1 }
+    }
+    if again == 0 {
+        _ = list.add(g_using, ref_node)
+        rtag = parser.node_tag(ref_node)
+        if string.equals(rtag, "symbol") == 1 || string.equals(rtag, "svg") == 1 {
+            _walk_viewport(ctx, backend, ref_node, attrs)
+        } else {
+            walk_node(ctx, backend, ref_node)
+        }
+        list.remove(g_using, list.size(g_using) - 1)
+    }
 
     rendering.pop_transform(ctx)
     style.pop_style(ctx)
+}
+
+// ─── markers ─────────────────────────────────────────────────────
+
+var g_in_marker: int = 0     // a marker's own shapes are drawn without theirs
+
+// The markers of a shape just drawn, whose outline is `d`, over it.
+_markers(ctx: ptr, backend: ptr, attrs: ptr, tag: string, d: string) {
+    if g_in_marker == 1 || string.length(d) == 0 { return }
+    st = style.resolve_style(ctx, attrs, tag, _attr_or(attrs, "class", ""))
+    first = _marker_named(ctx, st, "marker-start")
+    mid = _marker_named(ctx, st, "marker-mid")
+    last = _marker_named(ctx, st, "marker-end")
+    width = utils.style_num_default(st, "stroke-width", 1.0)
+    map.free(st)
+    if first == null && mid == null && last == null { return }
+    g_in_marker = 1
+    pushed = shapes.maybe_push_transform(ctx, attrs)
+    marks = markers.marks_of(d)
+    n = markers.marks_count(marks)
+    for (i = 0; i < n; i++) {
+        // (a path of one vertex has both its first and its last there)
+        if i == 0 { _marker_at(ctx, backend, first, marks, i, width, 1) }
+        if i > 0 && i < n - 1 { _marker_at(ctx, backend, mid, marks, i, width, 0) }
+        if i == n - 1 { _marker_at(ctx, backend, last, marks, i, width, 0) }
+    }
+    markers.marks_free(marks)
+    shapes.maybe_pop_transform(ctx, pushed)
+    g_in_marker = 0
+}
+
+_marker_named(ctx: ptr, st: ptr, which: string) -> ptr {
+    v = style.style_get(st, which)
+    if string.length(v) == 0 { v = style.style_get(st, "marker") }
+    if string.length(v) == 0 { return null }
+    id = utils.extract_url_id(v)
+    if string.length(id) == 0 { return null }
+    node = context.get_node(ctx, id)
+    if node == null { return null }
+    if string.equals(parser.node_tag(node), "marker") == 0 { return null }
+    return node
+}
+
+_marker_at(ctx: ptr, backend: ptr, node: ptr, marks: ptr, i: int, width: float, is_start: int) {
+    if node == null { return }
+    a = parser.node_attrs(node)
+    mw = utils.parse_length_to_px(_attr_or(a, "markerWidth", "3"))
+    mh = utils.parse_length_to_px(_attr_or(a, "markerHeight", "3"))
+    if mw <= 0.0 || mh <= 0.0 { return }
+    turn = 0.0
+    orient = string.trim(_attr_or(a, "orient", "0"))
+    if string.starts_with(orient, "auto") == 1 {
+        turn = markers.mark_angle(marks, i)
+        if is_start == 1 && string.equals(orient, "auto-start-reverse") == 1 { turn = turn + 180.0 }
+    } else {
+        turn = utils.parse_length_to_px(orient)
+    }
+    k = width
+    if string.equals(_attr_or(a, "markerUnits", ""), "userSpaceOnUse") == 1 { k = 1.0 }
+    // Its tile, in the units of what is in it: the view box, in the middle of
+    // whatever room the tile has over.
+    s = 1.0
+    bx = 0.0
+    by = 0.0
+    bw = mw
+    bh = mh
+    vb = _attr_or(a, "viewBox", "")
+    if string.length(vb) > 0 {
+        ok, vx, vy, vw, vh = _four(vb)
+        if ok == 1 && vw > 0.0 && vh > 0.0 {
+            s = math.min_float(mw / vw, mh / vh)
+            bw = mw / s
+            bh = mh / s
+            bx = vx - (bw - vw) / 2.0
+            by = vy - (bh - vh) / 2.0
+        }
+    }
+    rx = utils.parse_length_to_px(_attr_or(a, "refX", "0"))
+    ry = utils.parse_length_to_px(_attr_or(a, "refY", "0"))
+    if k <= 0.0 { return }
+    rendering.push_transform_str(ctx, "translate(${markers.mark_x(marks, i)} ${markers.mark_y(marks, i)}) rotate(${turn}) scale(${k * s}) translate(${0.0 - rx} ${0.0 - ry})")
+    // What is in it takes nothing from the shape: its own look, and the root's.
+    context.style_push(ctx, context.style_bottom(ctx))
+    style.push_style(ctx, a, "marker", _attr_or(a, "class", ""))
+    clip = 1
+    flow = style.own_property(ctx, a, "marker", _attr_or(a, "class", ""), "overflow")
+    if string.equals(flow, "visible") == 1 || string.equals(flow, "auto") == 1 { clip = 0 }
+    if clip == 1 && _inside(node, bx, by, bw, bh) == 1 { clip = 0 }
+    if clip == 1 {
+        _layer_op(backend, 1, 1.0)
+        clips.emit_clip_outline(ctx, backend, _outline(bx, by, bw, bh))
+    }
+    walk_children(ctx, backend, node)
+    if clip == 1 { _layer_op(backend, 0, 1.0) }
+    style.pop_style(ctx)
+    context.style_pop(ctx)
+    rendering.pop_transform(ctx)
+}
+
+// 1: a marker's shapes, all fills of a known box, are inside its tile, so there
+// is nothing for the clip (a layer of its own, for every arrow head) to cut.
+_inside(node: ptr, x: float, y: float, w: float, h: float) -> int {
+    for (i = 0; i < parser.node_child_count(node); i++) {
+        c = parser.node_child_at(node, i)
+        if parser.node_child_count(c) > 0 || _has_exact_box(parser.node_tag(c)) == 0 { return 0 }
+        if parser.node_has_attr(c, "stroke") == 1 || parser.node_has_attr(c, "style") == 1 || parser.node_has_attr(c, "class") == 1 || parser.node_has_attr(c, "transform") == 1 { return 0 }
+        b = bbox.object_bounds(c)
+        ok = 0
+        if bbox.bounds_is_null(b) == 0 {
+            if bbox.bounds_min_x(b) >= x && bbox.bounds_min_y(b) >= y && bbox.bounds_max_x(b) <= x + w && bbox.bounds_max_y(b) <= y + h { ok = 1 }
+        }
+        free(b)
+        if ok == 0 { return 0 }
+    }
+    if parser.node_has_attr(node, "stroke") == 1 || parser.node_has_attr(node, "style") == 1 || parser.node_has_attr(node, "class") == 1 { return 0 }
+    return 1
+}
+
+// Four numbers with blanks or commas between them, first 1 if there are.
+_four(s: string) -> (int, float, float, float, float) {
+    parts = string.split(string.trim(string.replace_all(s, ",", " ")), " ")
+    n = 0
+    a = 0.0
+    b = 0.0
+    c = 0.0
+    d = 0.0
+    for (i = 0; i < string.array_size(parts); i++) {
+        v, e = string.to_float(string.trim(string.array_get(parts, i)))
+        if e != "" { continue }
+        if n == 0 { a = v }
+        if n == 1 { b = v }
+        if n == 2 { c = v }
+        if n == 3 { d = v }
+        n = n + 1
+    }
+    string.array_free(parts)
+    return n == 4, a, b, c, d
 }
 
 // ─── index_nodes: build the nodes_by_id registry ─────────────────
@@ -643,6 +929,7 @@ walk_use(ctx: ptr, backend: ptr, node_h: ptr, attrs: ptr) {
 // element resolution. Matches TS source's `proto.indexNodes`.
 
 index_nodes(ctx: ptr, node_h: @keep ptr) {
+    if string.equals(parser.node_tag(node_h), "marker") == 1 { context.ctx_set_has_markers(ctx, 1) }
     if parser.node_has_attr(node_h, "id") == 1 {
         id = parser.node_attr(node_h, "id")
         context.register_node(ctx, id, node_h)
@@ -657,7 +944,7 @@ index_nodes(ctx: ptr, node_h: @keep ptr) {
 
 // Convert a polyline/polygon attrs to a path-string attrs map and
 // dispatch through shape_path.
-emit_poly(ctx: ptr, backend: ptr, attrs: ptr, closed: int) {
+emit_poly(ctx: ptr, backend: ptr, attrs: ptr, tag: string, closed: int) {
     pts, _ = map.get_string(attrs, "points")
     if pts == null { return }
     d = utils.points_to_path(pts, closed)
@@ -669,6 +956,7 @@ emit_poly(ctx: ptr, backend: ptr, attrs: ptr, closed: int) {
     fresh = clone_attrs_replacing_points(attrs, d)
     _drawn(shapes.shape_path(ctx, backend, fresh))
     map.free(fresh)
+    if context.ctx_has_markers(ctx) == 1 { _markers(ctx, backend, attrs, tag, d) }
 }
 
 // <image href x y width height>: a picture in the box, decoded once by the
@@ -1178,6 +1466,36 @@ _release_rasters(ctx: ptr) {
 
 drawing_w(p: ptr) -> float { d = p as *Drawing; return d.w }
 drawing_h(p: ptr) -> float { d = p as *Drawing; return d.h }
+drawing_x(p: ptr) -> float { d = p as *Drawing; return d.x }
+drawing_y(p: ptr) -> float { d = p as *Drawing; return d.y }
+drawing_root(p: ptr) -> ptr { d = p as *Drawing; return d.root }
+drawing_has_markers(p: ptr) -> int { d = p as *Drawing; return context.ctx_has_markers(d.ctx) }
+
+// What one of its elements itself says for a property, its CSS with it.
+drawing_property(p: ptr, node: ptr, key: string) -> string {
+    d = p as *Drawing
+    a = parser.node_attrs(node)
+    return string.copy(string.trim(style.own_property(d.ctx, a, parser.node_tag(node), _attr_or(a, "class", ""), key)))
+}
+
+// Its CSS and definitions in `ctx` too, a scene's (vg.load_svg_into).
+drawing_define_into(p: ptr, ctx: ptr) {
+    d = p as *Drawing
+    before = context.ctx_lend(ctx, d.ctx)
+    _define(ctx, d.root)
+    context.ctx_lend_done(ctx, d.ctx, before)
+    if context.ctx_has_markers(d.ctx) == 1 { context.ctx_set_has_markers(ctx, 1) }
+}
+
+// Draw one of its elements in a scene, where the scene is at: its transform
+// and inherited look are `ctx`'s, and so is what css() and defs() gave it.
+// What the element refers to by id is the document's.
+drawing_node_paint(p: ptr, ctx: ptr, backend: ptr, node: ptr) {
+    d = p as *Drawing
+    before = context.ctx_lend(ctx, d.ctx)
+    walk_node(ctx, backend, node)
+    context.ctx_lend_done(ctx, d.ctx, before)
+}
 drawing_spills(p: ptr) -> int { d = p as *Drawing; return d.spills }
 
 // Its <style> rules and definitions, once: painting walks past them.

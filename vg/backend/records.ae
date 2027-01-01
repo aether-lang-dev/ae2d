@@ -295,6 +295,13 @@ _cap_code(opts: ptr) -> int {
     return 0
 }
 
+// SVG: under 1 is an error, and as if not given.
+_miter_of(opts: ptr) -> float {
+    v = _of(opts, "strokeMiterlimit", MITER_LIMIT)
+    if v < 1.0 { return MITER_LIMIT }
+    return v
+}
+
 _join_code(opts: ptr) -> int {
     v = _os(opts, "strokeLinejoin")
     if string.equals(v, "round") == 1 { return 1 }
@@ -486,7 +493,7 @@ rec_rectangle(b: *RecBackend, opts: ptr) -> ptr {
         // (by way of text, as pixels.ae makes its outline: the numbers are
         // those text gives back, which is not always the numbers put in)
         _parse_points(b, "M ${x},${y} ${x2},${y} ${x2},${y2} ${x},${y2} Z")
-        _s = scene.scene_stroke(b.sc, _geom(b), sp, sw, _cap_code(opts), _join_code(opts), MITER_LIMIT)
+        _s = scene.scene_stroke(b.sc, _geom(b), sp, sw, _cap_code(opts), _join_code(opts), _miter_of(opts))
     }
     return _fresh()
 }
@@ -502,7 +509,7 @@ rec_line(b: *RecBackend, opts: ptr) -> ptr {
         floatarr.set_unchecked(b.pts, 2, _of(opts, "x2", 0.0))
         floatarr.set_unchecked(b.pts, 3, _of(opts, "y2", 0.0))
         _sub_end(b, 0, 0)
-        _s = scene.scene_stroke(b.sc, _geom(b), sp, sw, _cap_code(opts), _join_code(opts), MITER_LIMIT)
+        _s = scene.scene_stroke(b.sc, _geom(b), sp, sw, _cap_code(opts), _join_code(opts), _miter_of(opts))
     }
     return _fresh()
 }
@@ -536,10 +543,23 @@ rec_path(b: *RecBackend, opts: ptr) -> ptr {
         if sp < 0 { sp = _solid(b, _os(opts, "strokeColor")) }
         if sp >= 0 {
             if g == -2 { g = _geom(b) }
-            _s = scene.scene_stroke(b.sc, g, sp, sw, _cap_code(opts), _join_code(opts), MITER_LIMIT)
+            _s = scene.scene_stroke(b.sc, g, sp, sw, _cap_code(opts), _join_code(opts), _miter_of(opts))
         }
     }
     return _fresh()
+}
+
+// The polyline at hand turned by `deg`, clockwise, about (cx, cy).
+_turn_pts(b: *RecBackend, deg: float, cx: float, cy: float) {
+    t = deg * math.deg_to_rad()
+    c = math.cos(t)
+    s = math.sin(t)
+    for (i = 0; i < b.n_pts; i++) {
+        dx = floatarr.get_unchecked(b.pts, i * 2) - cx
+        dy = floatarr.get_unchecked(b.pts, i * 2 + 1) - cy
+        floatarr.set_unchecked(b.pts, i * 2, cx + dx * c - dy * s)
+        floatarr.set_unchecked(b.pts, i * 2 + 1, cy + dx * s + dy * c)
+    }
 }
 
 rec_text(b: *RecBackend, opts: ptr) -> ptr {
@@ -548,6 +568,7 @@ rec_text(b: *RecBackend, opts: ptr) -> ptr {
     size = _of(opts, "textSize", 16.0)
     x = _of(opts, "x", 0.0)
     y = _of(opts, "y", 0.0)
+    turn = _of(opts, "angle", 0.0)
     al = _os(opts, "alignment")
     k = 0.0
     if string.equals(al, "center") == 1 { k = 0.5 }
@@ -562,10 +583,13 @@ rec_text(b: *RecBackend, opts: ptr) -> ptr {
         if adv <= 0.0 { adv = string.length(txt) * size * 0.6 }
         own = 0.0
         if face != null { own = vg.text_paths_width_in(face, txt, size) } else { own = vg.text_paths_width(txt, size) }
-        x = x + adv * k - own * k
+        by = (adv - own) * k
+        x = x + by * math.cos(turn * math.deg_to_rad())
+        y = y + by * math.sin(turn * math.deg_to_rad())
     }
     sw0 = _of(opts, "strokeWidth", 0.0)
-    if sw0 <= 0.0 && _text_glyphs(b, face, txt, x, y, size, _os(opts, "color")) == 1 { return _fresh() }
+    // (the kept masks and glyph runs are of upright text)
+    if sw0 <= 0.0 && turn == 0.0 && _text_glyphs(b, face, txt, x, y, size, _os(opts, "color")) == 1 { return _fresh() }
     em = size * b.s
     chords = flatten.quad_chords(0.0, 0.0, em * 0.15, 0.0, em * 0.15, em * 0.15, flatten.TOLERANCE * 2.0)
     if chords < 3 { chords = 3 }
@@ -573,6 +597,7 @@ rec_text(b: *RecBackend, opts: ptr) -> ptr {
     if face != null { pp = vg.text_polypath_chords_in(face, txt, x, y, size, chords) } else { pp = vg.text_polypath_chords(txt, x, y, size, chords) }
     _pts_from_polypath(b, pp)
     polypath.pp_free(pp)
+    if turn != 0.0 { _turn_pts(b, turn, x, y) }
     if b.n_pts == 0 { return _fresh() }
     color = _os(opts, "color")
     if string.length(color) == 0 { color = "black" }

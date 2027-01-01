@@ -86,7 +86,7 @@ transpile_svg_to_module(svg: string, fn_name: string) -> string {
     _ = strbuilder.append(sb, "import ui (window)\n")
     _ = strbuilder.append(sb, "import vg.live (vg)\n")
     _ = strbuilder.append(sb, "import vg\n")
-    _ = strbuilder.append(sb, "import vg (view_box, circle, rect, line, path, text, text_sized, text_anchored, g, fill, stroke, opacity, fill_rule, transform)\n\n")
+    _ = strbuilder.append(sb, "import vg (view_box, circle, rect, line, path, text, text_sized, text_anchored, g, fill, stroke, opacity, fill_rule, transform, css_id)\n\n")
     _ = strbuilder.append(sb, "main() {\n")
     // window("name", W, H) { vg(view_box(...), W, H) { … } }
     _ = strbuilder.append(sb, "    window(\"")
@@ -1118,6 +1118,11 @@ emit_style_block(sb: ptr, node: ptr) {
 // Emit the modifier calls (space-separated, leading space) for whatever
 // fill/stroke/opacity the node carries. Shared by shapes and g().
 emit_style_inline(sb: ptr, node: ptr) {
+    if parser.node_has_attr(node, "id") == 1 {
+        _ = strbuilder.append(sb, " css_id(\"")
+        _ = strbuilder.append(sb, escape_str(parser.node_attr(node, "id")))
+        _ = strbuilder.append(sb, "\")")
+    }
     fillv = style_attr(node, "fill")
     if string.length(fillv) > 0 {
         _ = strbuilder.append(sb, " fill(\"")
@@ -1279,6 +1284,7 @@ find_by_id(node: @keep ptr, id: string) -> ptr {
 
 // Does the node carry any fill/stroke/opacity/transform (attr or inline style)?
 has_style(node: ptr) -> int {
+    if parser.node_has_attr(node, "id") == 1 { return 1 }
     if string.length(style_attr(node, "fill")) > 0 { return 1 }
     if string.length(style_attr(node, "stroke")) > 0 { return 1 }
     if string.length(style_attr(node, "opacity")) > 0 { return 1 }

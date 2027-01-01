@@ -1,0 +1,102 @@
+// test_kept.ae — vg.kept(): what stays of a scene cleared and made again.
+
+import std.string
+import std.fs
+import vg
+import vg (circle, rect, path, text_sized, g, fill, opacity, transform, css_id, kept, on_click, scene_svg, load_svg_into)
+import vg.offscreen
+import vg.offscreen (offscreen, frame, offscreen_free, offscreen_scene, pixel_at)
+
+extern exit(code: int)
+extern clock_ns() -> long
+
+say(label: string, ok: int) {
+    if ok == 1 { println("  PASS: ${label}") } else { println("  FAIL: ${label}"); exit(1) }
+}
+is(label: string, got: int, want: int) { say("${label} (${got})", got == want) }
+
+var g_made: int = 0
+var g_clicks: int = 0
+
+hills(off: ptr, k: int, version: string, with_sun: int) {
+    at = vg.vg_root(offscreen_scene(off))
+    rect(at, 0, 0, 100, 100) { fill("white") }
+    h = kept(at, "hills", version) callback |into: ptr| {
+        g_made = g_made + 1
+        g(into) { css_id("hill"); fill("green")
+            for (i = 0; i < 5; i++) { path("M${i * 20} 60l10 -20l10 20z") {} }
+            rect(0, 60, 100, 40) { on_click() callback |_x: float, _y: float| { g_clicks = g_clicks + 1 } }
+        }
+        e = load_svg_into(into, "<svg viewBox='0 0 9 9'><defs><circle id='c' r='5'/></defs><use href='#c' x='90' y='10' fill='navy'/></svg>")
+        if e != "" { println("  FAIL: ${e}"); exit(1) }
+        _n = kept(into, "inner", "1") callback |in2: ptr| { rect(in2, 0, 0, 5, 5) { fill("black") } }
+    }
+    if k % 2 == 1 { opacity(h, 0.5) }
+    if with_sun == 1 {
+        sun = kept(at, "sun", "") callback |into: ptr| { g_made = g_made + 1; circle(into, 0, 0, 8) { fill("red") } }
+        transform(sun, "translate(${10 + k * 10} 20)")
+    }
+}
+
+main() {
+    off = offscreen(100, 100)
+    frame(off) {}
+    sc = offscreen_scene(off)
+    last = ""
+    for (k = 0; k < 6; k++) {
+        vg.scene_clear(sc)
+        hills(off, k, "1", 1)
+        _p = offscreen.pixels(off)
+        r, _g, b, _a = pixel_at(off, 10 + k * 10, 20)
+        r2, g2, _b2, _a2 = pixel_at(off, 50, 80)
+        r3, _g3, b3, _a3 = pixel_at(off, 90, 10)
+        if k < 5 { say("frame ${k}: the sun where it is (${r},${b})", r == 255 && b == 0) }
+        want = 0
+        if k % 2 == 1 { want = 127 }
+        say("frame ${k}: the hills, and this frame's look on them (${r2},${g2})", r2 >= want && r2 <= want + 1 && g2 == 128 + want / 2 || g2 == 128 + want / 2 + 1)
+        say("frame ${k}: a document's in it", b3 > r3)
+        svg, _n = scene_svg(sc)
+        if k == 2 { say("the same words", string.equals(svg, string.replace_all(last, "translate(10 20)", "translate(30 20)"))) }
+        if k == 0 { last = svg }
+    }
+    is("each was made once", g_made, 2)
+    offscreen.input_pointer(off, 50, 80, 1)
+    offscreen.input_pointer(off, 50, 80, 0)
+    is("a handler in it", g_clicks, 1)
+    vg.scene_clear(sc)
+    hills(off, 0, "2", 1)
+    _p = offscreen.pixels(off)
+    is("another version is made", g_made, 3)
+    vg.scene_clear(sc)
+    hills(off, 0, "2", 0)
+    _p = offscreen.pixels(off)
+    vg.scene_clear(sc)
+    hills(off, 0, "2", 1)
+    _p = offscreen.pixels(off)
+    is("one a frame did without is made again", g_made, 4)
+    vg.scene_clear(sc)
+    offscreen_free(off)             // (freed while it waits to be asked for)
+
+    // What it is for: a thousand shapes that are as they were.
+    a = offscreen(400, 400)
+    frame(a) {}
+    plain = frames(a, 0)
+    with = frames(a, 1)
+    println("  40 frames of 1000 shapes recorded: ${plain} ms made each time, ${with} ms kept")
+    say("sooner", with * 2 < plain)
+    println("=== test_kept passed ===")
+}
+
+frames(off: ptr, keep: int) -> int {
+    sc = offscreen_scene(off)
+    t0 = (clock_ns() / 1000000)
+    for (k = 0; k < 40; k++) {
+        vg.scene_clear(sc)
+        at = vg.vg_root(sc)
+        if keep == 1 { _h = kept(at, "all", "") callback |into: ptr| { thousand(into) } } else { thousand(g(at)) }
+    }
+    return ((clock_ns() / 1000000) - t0) as int
+}
+thousand(at: ptr) {
+    for (i = 0; i < 1000; i++) { path(at, "M${i % 40 * 10} ${i / 40 * 10}l4.5 1.25l-2 3.75c1 1 2 2 3 1z") { fill("rgb(${i % 256}, 80, 120)"); opacity(0.9) } }
+}

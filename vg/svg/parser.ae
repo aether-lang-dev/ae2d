@@ -27,7 +27,7 @@
 // the SvgNode struct definition.
 
 exports (
-    parse_svg, node_free,
+    parse_svg, node_free, text_node,
     node_tag, node_text, node_attr, node_has_attr, node_attrs,
     node_child_count, node_child_at
 )
@@ -36,6 +36,7 @@ import std.regex
 import std.string
 import std.map
 import std.list
+import std.bytes
 
 extern malloc(size: int) -> ptr
 extern free(p: ptr)
@@ -55,6 +56,14 @@ mk_node(tag: string) -> *SvgNode {
     n.attrs = map.new()
     n.children = list.new()
     n.text = ""
+    return n
+}
+
+// text_node(text): a <text> made rather than parsed, its attributes put in
+// node_attrs: what it says is what is drawn, `<` and `&` included.
+text_node(text: string) -> ptr {
+    n = mk_node("text")
+    n.text = string.copy(text)
     return n
 }
 
@@ -267,7 +276,7 @@ parse_attributes(s: string, into: ptr) {
         // map_put_string_owned (#467 in the std.map source), so the
         // value lifetime is managed for us. Drop the error via a
         // named-but-unused local — Aether warns on `_ =` here.
-        copied = string.copy(value)
+        copied = decode_refs(value)
         put_err = map.put(into, name, copied)
         if string.length(put_err) > 0 { } // intentionally ignored
     }
@@ -288,6 +297,7 @@ struct Token {
     tag: string     // "" for text
     attrs: ptr      // map or null
     text: string    // "" for non-text
+    raw: string     // a text's, with the blanks round it ("" for non-text)
 }
 
 mk_token(kind: int) -> *Token {
@@ -296,7 +306,80 @@ mk_token(kind: int) -> *Token {
     t.tag = ""
     t.attrs = null
     t.text = ""
+    t.raw = ""
     return t
+}
+
+// ─── Character references ────────────────────────────────────────
+
+// decode_refs(s): &amp; &lt; &gt; &quot; &apos; and the numbered ones
+// (&#233; &#xe9;) as the characters they stand for, a copy of s otherwise.
+decode_refs(s: string) -> string {
+    if string.index_of(s, "&") < 0 { return string.copy(s) }
+    len = string.length(s)
+    out = ""
+    from = 0
+    i = string.index_of(s, "&")
+    while i >= 0 {
+        end = string.index_of_from(s, ";", i)
+        if end < 0 { break }
+        ch = ""
+        if end - i <= 10 { ch = _ref_char(string.substring(s, i + 1, end)) }
+        next = i + 1
+        if string.length(ch) > 0 {
+            out = string.concat(out, string.concat(string.substring(s, from, i), ch))
+            from = end + 1
+            next = from
+        }
+        if next >= len { break }
+        i = string.index_of_from(s, "&", next)
+    }
+    return string.concat(out, string.substring(s, from, len))
+}
+
+_ref_char(name: string) -> string {
+    if string.equals(name, "amp") == 1 { return "&" }
+    if string.equals(name, "lt") == 1 { return "<" }
+    if string.equals(name, "gt") == 1 { return ">" }
+    if string.equals(name, "quot") == 1 { return "\"" }
+    if string.equals(name, "apos") == 1 { return "'" }
+    if string.starts_with(name, "#") == 0 { return "" }
+    n = string.length(name)
+    long lcp = 0
+    e = ""
+    if string.starts_with(name, "#x") == 1 || string.starts_with(name, "#X") == 1 {
+        lcp, e = string.to_int_radix(string.substring(name, 2, n), 16)
+    } else {
+        lcp, e = string.to_int_radix(string.substring(name, 1, n), 10)
+    }
+    if e != "" || lcp <= 0 || lcp > 0x10FFFF { return "" }
+    cp = lcp as int
+    if cp >= 0xD800 && cp <= 0xDFFF { return "" }
+    return _utf8(cp)
+}
+
+_utf8(cp: int) -> string {
+    b = bytes.new(4)
+    n = 1
+    if cp < 0x80 { bytes.set(b, 0, cp) }
+    else {
+        if cp < 0x800 {
+            n = 2
+            bytes.set(b, 0, 0xC0 | (cp >> 6))
+        } else {
+            if cp < 0x10000 {
+                n = 3
+                bytes.set(b, 0, 0xE0 | (cp >> 12))
+            } else {
+                n = 4
+                bytes.set(b, 0, 0xF0 | (cp >> 18))
+                bytes.set(b, 1, 0x80 | ((cp >> 12) & 0x3F))
+            }
+            bytes.set(b, n - 2, 0x80 | ((cp >> 6) & 0x3F))
+        }
+        bytes.set(b, n - 1, 0x80 | (cp & 0x3F))
+    }
+    return bytes.finish(b, n)
 }
 
 // ─── Tokenizer ───────────────────────────────────────────────────
@@ -316,6 +399,7 @@ tokenize(s: string) -> ptr {
                 if string.length(text) > 0 {
                     tk = mk_token(TOK_TEXT)
                     tk.text = text
+                    tk.raw = string.copy(text)
                     list.add(tokens, tk)
                 }
                 pos = cdata_end + 3
@@ -368,10 +452,12 @@ tokenize(s: string) -> ptr {
         next_tag = string.index_of_from(s, "<", pos)
         text_end = len
         if next_tag >= 0 { text_end = next_tag }
-        text = string.trim(string.substring(s, pos, text_end))
-        if string.length(text) > 0 {
+        // (blanks alone are kept too: between two <tspan>s they are a space)
+        raw = decode_refs(string.substring(s, pos, text_end))
+        if string.length(raw) > 0 {
             tk = mk_token(TOK_TEXT)
-            tk.text = text
+            tk.text = string.trim(raw)
+            tk.raw = raw
             list.add(tokens, tk)
         }
         if next_tag < 0 { pos = len } else { pos = next_tag }
@@ -453,10 +539,19 @@ build_tree(tokens: ptr) -> *SvgNode {
             if d > 0 {
                 parent_item, _ = list.get(stack, d - 1)
                 parent = parent_item as *SvgNode
-                if string.length(parent.text) == 0 {
-                    parent.text = tk.text
-                } else {
-                    parent.text = string.concat(parent.text, string.concat(" ", tk.text))
+                if string.length(tk.text) > 0 {
+                    if string.length(parent.text) == 0 {
+                        parent.text = tk.text
+                    } else {
+                        parent.text = string.concat(parent.text, string.concat(" ", tk.text))
+                    }
+                }
+                // A text's words are kept in their places among its <tspan>s
+                // as well, as children with the tag "#text".
+                if string.equals(parent.tag, "text") == 1 || string.equals(parent.tag, "tspan") == 1 || string.equals(parent.tag, "textPath") == 1 {
+                    w = mk_node("#text")
+                    w.text = string.copy(tk.raw)
+                    list.add(parent.children, w)
                 }
             }
         }
@@ -539,6 +634,7 @@ parse_svg(s: string) -> ptr {
         tk = item as *Token
         string_release(tk.tag)      // the tree holds references of its own
         string_release(tk.text)
+        string_release(tk.raw)
         free(item)
     }
     list.free(tokens)

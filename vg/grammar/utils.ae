@@ -191,17 +191,25 @@ parse_filter_region(v: string, fallback: float) -> float {
 // "url(#foo)" → "foo", " url ( #bar )" → "bar" (regex tolerates
 // whitespace). Returns "" if no match.
 
+is_space(c: int) -> int { return c == 32 || (c >= 9 && c <= 13) }
+
 extract_url_id(s: string) -> string {
-    re, e = regex.compile("url\\(\\s*#([^)\\s]+)\\s*\\)")
-    if e != "" { return "" }
-    caps, ce = regex.captures(re, s)
-    if ce != "" { regex.free(re); return "" }
-    if caps == null { regex.free(re); return "" }
-    // Copied before captures_free, which takes the captured string with it.
-    id = string.copy(regex.capture(caps, 1))
-    regex.captures_free(caps)
-    regex.free(re)
-    return id
+    // ("url( #id )", by hand: asked for the fill of every shape drawn)
+    at = string.index_of(s, "url(")
+    if at < 0 { return "" }
+    n = string.length(s)
+    at = at + 4
+    while at < n && is_space(string_char_at(s, at)) == 1 { at = at + 1 }
+    if at >= n { return "" }
+    if string_char_at(s, at) != 35 { return "" }
+    from = at + 1
+    at = from
+    while at < n && string_char_at(s, at) != 41 && is_space(string_char_at(s, at)) == 0 { at = at + 1 }
+    end = at
+    while at < n && is_space(string_char_at(s, at)) == 1 { at = at + 1 }
+    if end == from || at >= n { return "" }
+    if string_char_at(s, at) != 41 { return "" }
+    return string.substring(s, from, end)
 }
 
 // ─── parse_preserve_aspect_ratio ─────────────────────────────────
@@ -426,25 +434,10 @@ apply_opacity_to_color(color: string, opacity: float) -> string {
     g = rasterize.rgba_g(rgba)
     b = rasterize.rgba_b(rgba)
     free(rgba)
-    // Build "rgba(R, G, B, OPACITY)" with string.format.
-    args = std_list_for_format_color(r, g, b, opacity)
-    out = string.format("rgba({}, {}, {}, {})", args)
-    list.free(args)
-    return out
+    return "rgba(${r}, ${g}, ${b}, ${opacity})"
 }
 
-// Helper: pack the four format args into a std.list of pre-stringified
-// values (string.format wants AetherString* values in the list).
 import std.list
-
-std_list_for_format_color(r: int, g: int, b: int, opacity: float) -> ptr {
-    args = list.new()
-    _ = list.add(args, string.from_int(r))
-    _ = list.add(args, string.from_int(g))
-    _ = list.add(args, string.from_int(b))
-    _ = list.add(args, string.from_float(opacity))
-    return args
-}
 
 // ─── base64_encode_bytes / base64_decode ─────────────────────────
 //

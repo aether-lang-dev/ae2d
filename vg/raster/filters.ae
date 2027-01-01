@@ -13,7 +13,7 @@
 // between two steps is kept in the screen's colours, 8 bits of which hold the
 // dark ones, as 8 bits of linear light do not.
 
-exports ( steps_parse, steps_free, steps_run, steps_reach, steps_flood )
+exports ( functions_parse, steps_count, steps_parse, steps_free, steps_run, steps_reach, steps_flood )
 
 import std.string
 import std.list
@@ -28,6 +28,7 @@ import vg.grammar.utils
 extern malloc(size: int) -> ptr
 extern calloc(n: int, size: int) -> ptr
 extern free(p: ptr)
+extern string_char_at(s: string, i: int) -> int
 extern string_release(s: string)
 
 const BLUR: int = 1
@@ -76,6 +77,128 @@ steps_parse(filter: ptr) -> ptr {
     }
     if list.size(steps) == 0 { list.free(steps); return null }
     return steps
+}
+
+steps_count(steps: ptr) -> int { return list.size(steps) }
+
+// functions_parse(v) — the steps that CSS's filter functions come to, in their
+// order; null where any of them is not one. Each is written as the SVG the CSS
+// says it is, and read as that is. They work in the screen's own colours.
+functions_parse(v: string) -> ptr {
+    svg = "<filter color-interpolation-filters='sRGB'>"
+    at = 0
+    n = string.length(v)
+    while at < n {
+        open = string.index_of_from(v, "(", at)
+        if open < 0 {
+            if string.length(string.trim(string.substring(v, at, n))) > 0 { return null }
+            break
+        }
+        // (a colour may have brackets of its own)
+        deep = 1
+        end = open + 1
+        while end < n && deep > 0 {
+            c = string_char_at(v, end)
+            if c == 40 { deep = deep + 1 }
+            if c == 41 { deep = deep - 1 }
+            end = end + 1
+        }
+        if deep > 0 { return null }
+        one = _function(string.to_lower(string.trim(string.substring(v, at, open))),
+                        string.trim(string.substring(v, open + 1, end - 1)))
+        if string.length(one) == 0 { return null }
+        svg = "${svg}${one}"
+        at = end
+    }
+    node = parser.parse_svg("${svg}</filter>")
+    if node == null { return null }
+    steps = steps_parse(node)
+    parser.node_free(node)
+    return steps
+}
+
+// One function as SVG, "" for one that is not known.
+_function(name: string, arg: string) -> string {
+    b = malloc(32)
+    n = _numbers(arg, b, 1)
+    v = 1.0
+    if n == 1 { v = mem.get_float64(b, 0) }
+    free(b)
+    if string.ends_with(arg, "%") == 1 { v = v / 100.0 }
+    if string.equals(name, "blur") == 1 {
+        if n == 0 { v = 0.0 }
+        return "<feGaussianBlur stdDeviation='${v}'/>"
+    }
+    if string.equals(name, "hue-rotate") == 1 {
+        if n == 0 { v = 0.0 }
+        if string.ends_with(arg, "grad") == 1 { v = v * 0.9 }
+        else if string.ends_with(arg, "rad") == 1 { v = v * math.rad_to_deg() }
+        else if string.ends_with(arg, "turn") == 1 { v = v * 360.0 }
+        return "<feColorMatrix type='hueRotate' values='${v}'/>"
+    }
+    if v < 0.0 { v = 0.0 }
+    if string.equals(name, "saturate") == 1 { return "<feColorMatrix type='saturate' values='${v}'/>" }
+    if string.equals(name, "brightness") == 1 { return _each("type='linear' slope='${v}'") }
+    if string.equals(name, "contrast") == 1 { return _each("type='linear' slope='${v}' intercept='${0.5 - 0.5 * v}'") }
+    if string.equals(name, "drop-shadow") == 1 { return _shadow(arg) }
+    if v > 1.0 { v = 1.0 }
+    if string.equals(name, "opacity") == 1 {
+        return "<feComponentTransfer><feFuncA type='linear' slope='${v}'/></feComponentTransfer>"
+    }
+    if string.equals(name, "invert") == 1 { return _each("type='table' tableValues='${v} ${1.0 - v}'") }
+    u = 1.0 - v
+    if string.equals(name, "grayscale") == 1 {
+        return "<feColorMatrix values='${0.2126 + 0.7874 * u} ${0.7152 - 0.7152 * u} ${0.0722 - 0.0722 * u} 0 0 ${0.2126 - 0.2126 * u} ${0.7152 + 0.2848 * u} ${0.0722 - 0.0722 * u} 0 0 ${0.2126 - 0.2126 * u} ${0.7152 - 0.7152 * u} ${0.0722 + 0.9278 * u} 0 0 0 0 0 1 0'/>"
+    }
+    if string.equals(name, "sepia") == 1 {
+        return "<feColorMatrix values='${0.393 + 0.607 * u} ${0.769 - 0.769 * u} ${0.189 - 0.189 * u} 0 0 ${0.349 - 0.349 * u} ${0.686 + 0.314 * u} ${0.168 - 0.168 * u} 0 0 ${0.272 - 0.272 * u} ${0.534 - 0.534 * u} ${0.131 + 0.869 * u} 0 0 0 0 0 1 0'/>"
+    }
+    return ""
+}
+
+_each(how: string) -> string {
+    return "<feComponentTransfer><feFuncR ${how}/><feFuncG ${how}/><feFuncB ${how}/></feComponentTransfer>"
+}
+
+// drop-shadow: two or three lengths, and a colour before or after them.
+_shadow(arg: string) -> string {
+    colour = ""
+    lengths = ""
+    count = 0
+    at = 0
+    n = string.length(arg)
+    while at < n {
+        if string_char_at(arg, at) == 32 { at = at + 1; continue }
+        end = at
+        deep = 0
+        while end < n {
+            c = string_char_at(arg, end)
+            if c == 32 && deep == 0 { break }
+            if c == 40 { deep = deep + 1 }
+            if c == 41 { deep = deep - 1 }
+            end = end + 1
+        }
+        word = string.substring(arg, at, end)
+        c0 = string_char_at(word, 0)
+        if (c0 >= 48 && c0 <= 57) || c0 == 45 || c0 == 43 || c0 == 46 {
+            lengths = "${lengths} ${word}"
+            count = count + 1
+        } else {
+            if string.length(colour) > 0 || string.contains(word, "'") == 1 { return "" }
+            colour = string.copy(word)
+        }
+        at = end
+    }
+    if count < 2 || count > 3 { return "" }
+    b = malloc(32)
+    _m = mem.set_float64(b, 16, 0.0)
+    _n = _numbers(lengths, b, 3)
+    dx = mem.get_float64(b, 0)
+    dy = mem.get_float64(b, 8)
+    by = mem.get_float64(b, 16)
+    free(b)
+    if string.length(colour) == 0 { colour = "black" }
+    return "<feDropShadow dx='${dx}' dy='${dy}' stdDeviation='${by}' flood-color='${colour}'/>"
 }
 
 steps_free(steps: ptr) {

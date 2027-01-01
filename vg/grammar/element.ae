@@ -102,7 +102,7 @@ exports (
     element_set_linecap, element_last_linecap,
     element_set_linejoin, element_last_linejoin,
     element_set_fill_rule, element_last_fill_rule,
-    element_set_dash, element_last_dash, element_set_dash_offset, element_last_dash_offset,
+    element_set_dash, element_last_dash, element_set_dash_offset, element_last_dash_offset, element_set_css, element_last_css,
     element_set_clip, element_last_clip,
     element_set_class, element_last_class,
     element_set_id, element_last_id,
@@ -224,6 +224,7 @@ struct AevgElement {
     last_linejoin: string     // stroke-linejoin ("round"/"bevel"/"miter"), "" if none
     last_fill_rule: string    // fill-rule ("evenodd"/"nonzero"), "" if none
     last_dash: string         // stroke-dasharray ("6 3"), "" if none
+    last_css: string          // css_style(): a style="" attribute's text, "" if none
     last_dash_offset: string  // stroke-dashoffset as text, "" if none
     last_clip: string         // clip-path reference ("url(#c)"), "" if none
     last_class: string        // CSS class list ("a b"), "" if none
@@ -344,6 +345,7 @@ element_new(underlying: @keep ptr) -> ptr {
     e.last_fill_rule = ""
     e.last_dash = ""
     e.last_dash_offset = ""
+    e.last_css = ""
     e.last_clip = ""
     e.last_class = ""
     e.last_id = ""
@@ -722,6 +724,7 @@ element_release(p: ptr) {
     string_release(e.last_fill_rule)
     string_release(e.last_dash)
     string_release(e.last_dash_offset)
+    string_release(e.last_css)
     string_release(e.last_clip)
     string_release(e.blend)
     string_release(e.last_class)
@@ -937,6 +940,12 @@ element_set_dash_offset(p: ptr, v: string) {
     e = p as *AevgElement
     e.last_dash_offset = string.copy(v)
 }
+element_set_css(p: ptr, v: string) {
+    e = p as *AevgElement
+    string_release(e.last_css)
+    e.last_css = string.copy(v)
+}
+element_last_css(p: ptr) -> string { e = p as *AevgElement; return e.last_css }
 element_last_dash_offset(p: ptr) -> string {
     e = p as *AevgElement
     return e.last_dash_offset

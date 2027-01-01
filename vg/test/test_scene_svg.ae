@@ -1,0 +1,232 @@
+// test_scene_svg.ae — a scene written as SVG (vg.scene_svg), read into another
+// (vg.load_svg_into) and written again: the same words, and the same pixels.
+
+import std.string
+import std.mem
+import std.list
+import vg
+import vg (circle, rect, rrect, line, path, text_sized, text_anchored, g, fill, stroke, opacity, transform,
+           defs, css, clip_path, clip_rect, css_class, css_id, css_style, fill_rule, linecap, linejoin, dash,
+           blend, shadow, tooltip, backdrop_blur, on_click, bind_fill, visible_when, image, image_pixels, image_rendering,
+           icon, icon_open, group_begin, group_end, scene_svg, load_svg_into)
+import vg.offscreen
+import vg.offscreen (offscreen, frame, offscreen_free, offscreen_scene, pixel_at)
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+
+say(label: string, ok: int) {
+    if ok == 1 { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}"); exit(1) }
+}
+is(label: string, got: string, want: string) {
+    if string.equals(got, want) == 1 { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}\ngot\n${got}\nwant\n${want}"); exit(1) }
+}
+has(label: string, s: string, part: string) { 
+    if string.contains(s, part) == 0 { println(s) }
+    say(label, string.contains(s, part))
+}
+
+// How many pixels differ by more than `by` in any channel, of two pictures.
+differing(a: ptr, b: ptr, by: int) -> int {
+    _1 = offscreen.pixels(a)
+    _2 = offscreen.pixels(b)
+    n = 0
+    for (y = 0; y < offscreen.offscreen_height(a); y++) {
+        for (x = 0; x < offscreen.offscreen_width(a); x++) {
+            r1, g1, b1, a1 = pixel_at(a, x, y)
+            r2, g2, b2, a2 = pixel_at(b, x, y)
+            if far(r1, r2) > by || far(g1, g2) > by || far(b1, b2) > by || far(a1, a2) > by { n = n + 1 }
+        }
+    }
+    return n
+}
+far(a: int, b: int) -> int { if a > b { return a - b }; return b - a }
+
+// Write it, read that, and write what was read.
+there_and_back(label: string, off: ptr, by: int) -> string {
+    one, note = scene_svg(offscreen_scene(off))
+    is("${label}: nothing left out", note, "")
+    b = offscreen(offscreen.offscreen_width(off), offscreen.offscreen_height(off))
+    bad = ""
+    frame(b) { bad = load_svg_into(one) }
+    is("${label}: read", bad, "")
+    two, _n = scene_svg(offscreen_scene(b))
+    is("${label}: the same words", two, one)
+    n = differing(off, b, by)
+    say("${label}: the same pixels (${n} differ)", n == 0)
+    offscreen_free(b)
+    return one
+}
+
+main() {
+    // Groups three deep, two running, a shape after a group closes, opacity
+    // over shapes that overlap, a transform at two levels, an id on each.
+    a = offscreen(200, 150)
+    frame(a) {
+        rect(0, 0, 200, 150) { fill("#fff"); css_id("ground") }
+        g() { css_id("outer"); transform("translate(20 10)"); fill("seagreen")
+            g() { css_id("middle"); opacity(0.5); transform("rotate(10)")
+                g() { css_id("inner"); stroke("navy", 3)
+                    rect(0, 0, 40, 30) { css_id("r1") }
+                    circle(40, 30, 20) { css_id("c1"); fill("orange") }
+                }
+                rrect(60, 0, 50, 30, 8) { css_id("r2") }
+            }
+            line(0, 100, 120, 100) { stroke("crimson", 4); linecap("round"); dash("8 6") }
+        }
+        g() { css_id("next"); css_style("fill-opacity: 0.5")
+            path("M150 20L190 20L170 60Z") { fill("purple"); css_class("tip hot"); tooltip("A & B") }
+        }
+        path("M150 80h40v40h-40zM160 90h20v20h-20z") { fill("#333"); fill_rule("evenodd"); linejoin("round") }
+        text_sized(10, 140, 14, "x < y & \"z\"") { fill("#111"); css_style("font-weight: bold") }
+        text_anchored(190, 140, 12, "end", "turned") { transform("rotate(-20 190 140)") }
+    }
+    s1 = there_and_back("groups", a, 0)
+    has("an id on a group", s1, "<g id=\"outer\" fill=\"seagreen\" transform=\"translate(20 10)\">\n    <g id=\"middle\" opacity=\"0.5\" transform=\"rotate(10)\">\n      <g id=\"inner\" stroke=\"navy\" stroke-width=\"3\">\n        <rect x=\"0\" y=\"0\" width=\"40\" height=\"30\" id=\"r1\"/>")
+    has("closed before the next", s1, "  </g>\n  <g id=\"next\"")
+    has("what was written in it", s1, ">x &lt; y &amp; &quot;z&quot;</text>")
+    has("a tooltip", s1, "<title>A &amp; B</title></path>")
+
+    // Definitions, each once; clips by name and by outline; blends; CSS.
+    b = offscreen(200, 100)
+    frame(b) {
+        defs("<linearGradient id='sky'><stop offset='0' stop-color='#08f'/><stop offset='1' stop-color='#fff'/></linearGradient><clipPath id='round'><circle cx='50' cy='50' r='40'/></clipPath>")
+        css(".soft { opacity: 0.4 } rect { fill: pink }")
+        rect(0, 0, 200, 100) { fill("url(#sky)") }
+        g() { clip_path("round"); rect(20, 20, 100, 30) {}; rect(0, 50, 60, 50) { css_class("soft"); stroke("black", 2) } }
+        circle(150, 50, 40) { clip_rect(150, 0, 50, 60); fill("gold") }
+        circle(150, 50, 20) { blend("multiply"); fill("teal") }
+    }
+    s2 = there_and_back("definitions", b, 0)
+    say("a definition is written once", string.index_of_from(s2, "id=\"sky\"", string.index_of(s2, "id=\"sky\"") + 1) < 0)
+    has("an outline is a clipPath", s2, "<clipPath id=\"clip-1\">\n      <path d=\"M 150 0 L 200 0 L 200 60 L 150 60 Z\"/>")
+    has("its own look beats the sheet's", s2, "class=\"soft\" style=\"stroke:black;stroke-width:2\"")
+
+    // Given again with one id: the later is the one.
+    again = vg.vg_root(offscreen_scene(b))
+    for (k = 0; k < 3; k++) { defs(again, "<linearGradient id='sky'><stop stop-color='red'/></linearGradient>") }
+    s3, _3 = scene_svg(offscreen_scene(b))
+    say("the later of two with an id", string.contains(s3, "stop-color=\"red\"") == 1 && string.contains(s3, "#08f") == 0)
+    say("and the one beside it still", string.contains(s3, "id=\"round\""))
+
+    // A picture, an icon and its colour, layers by hand.
+    px = malloc(4 * 4)
+    for (i = 0; i < 16; i++) { v = i * 37 % 200; if i % 4 == 3 { v = 255 }; _ = mem.set_byte(px, i, v) }
+    star = icon_open("<svg viewBox='0 0 10 10'><path d='M5 0L10 10H0z' fill='red'/><circle cx='5' cy='6' r='1' fill='none' stroke='blue'/></svg>")
+    c = offscreen(120, 60)
+    frame(c) {
+        icon(star, 10, 10, 40, 30) { fill("green") }
+        group_begin(0.5)
+        rect(60, 10, 20, 20) { fill("red") }
+        rect(70, 20, 20, 20) { fill("blue") }
+        group_end(0.5)
+        image(95, 5, 20, 20) { image_pixels(px, 2, 2); image_rendering("pixelated") }
+    }
+    s4, n4 = scene_svg(offscreen_scene(c))
+    is("a picture too", n4, "")
+    has("an icon in its box and colour", s4, "<g fill=\"green\" transform=\"translate(15 10) scale(3)\">\n    <path d=\"M5 0L10 10H0z\" fill=\"green\"/>\n    <circle cx=\"5\" cy=\"6\" fill=\"none\" r=\"1\" stroke=\"green\"/>\n  </g>")
+    has("a layer by hand", s4, "<g opacity=\"0.5\">\n    <rect x=\"60\"")
+    has("pixels as a PNG", s4, "image-rendering=\"pixelated\" href=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0k")
+
+    // A shadow is a filter, a little other in its softness.
+    d = offscreen(100, 100)
+    frame(d) { rect(0, 0, 100, 100) { fill("#fff") }; rect(20, 20, 50, 50) { fill("tomato"); shadow(6, 6, 4, "rgba(0, 0, 0, 0.5)") } }
+    s5 = there_and_back("a shadow", d, 0)
+    has("as CSS says one", s5, "style=\"filter:drop-shadow(rgba(0, 0, 0, 0.5) 6px 6px 4px)\"")
+
+    // What cannot be said is said to be missing; a binding is as it last was.
+    e = offscreen(100, 100)
+    frame(e) {
+        rect(0, 0, 50, 50) { fill("red"); backdrop_blur(4); on_click() callback |_x: float, _y: float| { } }
+        image(0, 0, 10, 10) {}
+        rect(50, 0, 50, 50) { visible_when() callback { return 0 } }
+    }
+    _p = offscreen.pixels(e)
+    _r = vg.scene_eval_bindings(offscreen_scene(e))
+    s6, n6 = scene_svg(offscreen_scene(e))
+    is("what was left out", n6, "backdrop_blur, a picture that is not loaded")
+    has("a hidden shape is there, hidden", s6, "display=\"none\"/>")
+
+    // An SVG of somebody else's: what there is no verb for is kept in its
+    // place, and drawn as the loader draws it.
+    svg = "<svg viewBox='0 0 200 100' fill='navy' stroke-width='2'><style>.k { stroke: red }</style><defs><rect id='box' width='20' height='20'/><mask id='m'><rect width='200' height='15' fill='#fff'/></mask><marker id='tip' markerWidth='4' markerHeight='4' refX='2' refY='2' orient='auto'><path d='M0 0L4 2L0 4z' fill='red'/></marker></defs><g id='row' transform='translate(5 5)'><use href='#box' class='k'/><use href='#box' x='30' fill='teal'/><g mask='url(#m)'><circle cx='80' cy='15' r='14'/></g><ellipse id='oval' cx='120' cy='15' rx='20' ry='10' style='fill:gold;stroke:black'/></g><polyline points='10,60 60,40 110,60' fill='none' stroke='black' marker-end='url(#tip)'/><line x1='10' y1='70' x2='100' y2='70' stroke='green'/><text x='10' y='90' font-size='14'>so <tspan fill='red' font-weight='bold'>it</tspan> is</text><rect x='150' y='50' width='40' height='30' rx='6' filter='hue-rotate(90deg)' fill='red'/><rect x='150' width='40' height='40' display='none'/></svg>"
+    f = offscreen(200, 100)
+    bad = ""
+    frame(f) { bad = load_svg_into(svg) }
+    is("somebody else's: read", bad, "")
+    i = offscreen(200, 100)
+    doc = icon_open(svg)
+    frame(i) { icon(doc, 0, 0, 200, 100) {} }
+    n = differing(f, i, 0)
+    say("drawn as an icon() of it is (${n} differ)", n == 0)
+    s7 = there_and_back("somebody else's", f, 0)
+    has("a <use> is a <use>", s7, "<use class=\"k\" href=\"#box\"/>")
+    has("the root's look round it all", s7, "<g style=\"fill:navy;stroke-width:2\">\n    <g id=\"row\" transform=\"translate(5 5)\">")
+    has("what is not shown is still there", s7, "<rect display=\"none\" height=\"40\" width=\"40\" x=\"150\"/>")
+
+    // A group's opacity is the group's, a <symbol> has a size, a mask moved
+    // to the scene's definitions keeps the look it had, and a <use> of itself
+    // is nothing.
+    svg = "<svg viewBox='0 0 100 100' fill='none'><g opacity='50%'><rect width='30' height='30' fill='blue'/><rect x='10' y='10' width='30' height='30' fill='lime' opacity='0.5'/></g><symbol id='s' viewBox='0 0 10 10'><rect width='5' height='10' fill='red'/></symbol><use href='#s' x='50' width='40' height='20'/><mask id='m'><rect width='100' height='100'/></mask><rect y='60' width='30' height='30' fill='red' mask='url(#m)'/><g id='loop' fill='red'><use href='#loop' x='50'/><rect x='50' y='60' width='10' height='10'/></g></svg>"
+    j = offscreen(100, 100)
+    doc2 = icon_open(svg)
+    frame(j) { icon(doc2, 0, 0, 100, 100) {} }
+    _j = offscreen.pixels(j)
+    r, gr, bl, al = pixel_at(j, 20, 20)
+    say("one over the other in a group (${r},${gr},${bl},${al})", r == 0 && far(gr, 128) < 3 && far(bl, 128) < 3 && far(al, 128) < 3)
+    _r1, _g1, _b1, in1 = pixel_at(j, 65, 10)
+    _r2, _g2, _b2, in2 = pixel_at(j, 75, 10)
+    _r3, _g3, _b3, in3 = pixel_at(j, 55, 10)
+    say("a symbol fitted to its use (${in1},${in2},${in3})", in1 == 255 && in2 == 0 && in3 == 0)
+    _r4, _g4, _b4, in4 = pixel_at(j, 10, 70)
+    say("a mask with nothing in it", in4 == 0)
+    j2 = offscreen(100, 100)
+    frame(j2) { bad = load_svg_into(svg) }
+    n = differing(j, j2, 0)
+    say("the same read into a scene (${n} differ)", n == 0)
+    s9 = there_and_back("the same", j2, 0)
+    has("the mask says what it had of the root", s9, "<mask fill=\"none\" id=\"m\">")
+
+    // An <svg> in another is where it says, and of two words in a <switch> the
+    // one that suits; marker="" as an attribute is nothing.
+    svg = "<svg viewBox='0 0 100 100'><defs><svg id='in' x='50' width='20' height='20'><rect width='100%' height='100%' fill='blue'/></svg><marker id='t' markerWidth='9' markerHeight='9' refX='4' refY='4'><rect width='9' height='9' fill='red'/></marker></defs><use href='#in'/><svg y='50' width='20' height='20'><rect width='40' height='10' fill='lime'/></svg><switch><rect systemLanguage='fr' x='80' y='80' width='20' height='20' fill='red'/><rect systemLanguage='fr, en-GB' x='80' y='80' width='20' height='20' fill='lime'/><rect x='80' y='80' width='20' height='20' fill='red'/></switch><g marker='url(#t)'><path d='M10 90h30' stroke='#000'/></g></svg>"
+    q = offscreen(100, 100)
+    frame(q) { bad = load_svg_into(svg) }
+    _q = offscreen.pixels(q)
+    _r5, _g5, b5, _a5 = pixel_at(q, 60, 10)
+    _r6, _g6, _b6, a6 = pixel_at(q, 10, 10)
+    _r7, g7, _b7, _a7 = pixel_at(q, 10, 55)
+    _r8, _g8, _b8, a8 = pixel_at(q, 30, 55)
+    say("an svg in an svg (${b5},${a6},${g7},${a8})", b5 == 255 && a6 == 0 && g7 == 255 && a8 == 0)
+    r9, g9, _b9, _a9 = pixel_at(q, 90, 90)
+    say("a switch (${r9},${g9})", r9 == 0 && g9 == 255)
+    _ra, _ga, _ba, aa = pixel_at(q, 40, 87)
+    say("marker as an attribute (${aa})", aa == 0)
+    _s10 = there_and_back("those", q, 0)
+
+    // Into a scene with things of its own, and out with them.
+    h = offscreen(100, 100)
+    frame(h) {
+        g() { css_id("here"); transform("translate(50 50) scale(0.5)"); bad = load_svg_into("<svg viewBox='0 0 9 9'><rect id='in' width='9' height='9'/></svg>") }
+        rect(0, 0, 9, 9) { css_id("mine") }
+    }
+    s8, _8 = scene_svg(offscreen_scene(h))
+    has("in its place", s8, "<g id=\"here\" transform=\"translate(50 50) scale(0.5)\">\n    <rect x=\"0\" y=\"0\" width=\"9\" height=\"9\" id=\"in\"/>\n  </g>\n  <rect x=\"0\" y=\"0\" width=\"9\" height=\"9\" id=\"mine\"/>")
+    frame(h) { bad = load_svg_into("no svg") }
+    is("not an SVG", bad, "not an SVG with a size")
+    vg.scene_clear(offscreen_scene(h))
+    // Read, drawn and forgotten, over and over.
+    at = vg.vg_root(offscreen_scene(h))
+    last = ""
+    for (k = 0; k < 3; k++) {
+        vg.scene_clear(offscreen_scene(h))
+        bad = load_svg_into(at, svg)
+        _h = offscreen.pixels(h)
+        now, _now = scene_svg(offscreen_scene(h))
+        if k > 0 { say("a scene cleared and read into again", string.equals(now, last)) }
+        last = now
+    }
+    println("=== test_scene_svg passed ===")
+}

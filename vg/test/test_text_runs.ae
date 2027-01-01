@@ -1,0 +1,180 @@
+// test_text_runs.ae — text that is turned, text in several runs, and what is
+// written in it: what an SVG or a label says is what is drawn, where it says.
+//
+// Headless: with no toolkit to measure by, a character is 0.6 of its size.
+
+import std.string
+import vg
+import vg (text_sized, text_anchored, g, rect, fill, transform, opacity, css, css_class)
+import vg.offscreen
+import vg.offscreen (offscreen, frame, draw_list, draw_op, draw_op_has, draw_op_count, pixel_at)
+import vg.backend.record
+import vg.svg.loader
+import vg.svg.parser
+import vg.backend.pixels
+
+extern exit(code: int)
+
+say(label: string, ok: int) {
+    if ok == 1 { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}"); exit(1) }
+}
+is(label: string, got: string, want: string) {
+    if string.equals(got, want) == 1 { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}: got '${got}' want '${want}'"); exit(1) }
+}
+near(label: string, got: string, want: float) {
+    v, _ = string.to_float(got)
+    d = v - want
+    if d < 0.0 { d = -d }
+    if d < 0.01 { println("  PASS: ${label}") }
+    else { println("  FAIL: ${label}: got ${got} want ${want}"); exit(1) }
+}
+
+svg(body: string) -> ptr {
+    bk = record.backend_new()
+    _c = loader.load_svg(bk, "<svg viewBox='0 0 400 200' width='400' height='200'>${body}</svg>", 400.0, 200.0)
+    return bk
+}
+opt(bk: ptr, i: int, key: string) -> string {
+    if record.backend_opt_has(bk, i, key) == 0 { return "-" }
+    return record.backend_opt_get(bk, i, key)
+}
+
+// The width of a run that another follows: in this machine's own serif face.
+wide(s: string, size: float, bold: int) -> float {
+    face = vg.text_face("serif", bold, 0, 0)
+    if face == null { face = vg.outline_font() }
+    return vg.text_paths_width_in(face, s, size)
+}
+
+// How many pixels of the surface are inked in the box.
+inked(off: ptr, x0: int, y0: int, x1: int, y1: int) -> int {
+    _ = offscreen.pixels(off)
+    n = 0
+    for (y = y0; y < y1; y++) {
+        for (x = x0; x < x1; x++) {
+            _r, _g, _b, a = pixel_at(off, x, y)
+            if a > 64 { n = n + 1 }
+        }
+    }
+    return n
+}
+
+main() {
+    // ─── what is written ───
+    a = svg("<text x='10' y='20'>a &amp; b &lt; c &#233;&#xe9; &nope;</text>")
+    is("character references", opt(a, 0, "text"), "a & b < c éé &nope;")
+    at = parser.parse_svg("<svg title='&quot;x&apos; &gt; 1'/>")
+    is("and in an attribute", parser.node_attr(at, "title"), "\"x' > 1")
+
+    o = offscreen(200, 100)
+    frame(o) { text_sized(10.0, 20.0, 12.0, "x < y & z") { fill("blue"); opacity(0.5) } }
+    is("a label's own", draw_op(draw_list(o), 0, "text"), "x < y & z")
+    is("its opacity", draw_op(draw_list(o), 0, "color"), "rgba(0, 0, 255, 0.5)")
+
+    // ─── runs ───
+    b = svg("<text x='10' y='20'>a <tspan fill='red' font-weight='bold'>bc</tspan> d</text>")
+    say("the words round a tspan are drawn", record.backend_call_count(b) == 3)
+    is("in their order", "${opt(b, 0, "text")}|${opt(b, 1, "text")}|${opt(b, 2, "text")}", "a |bc| d")
+    w1 = wide("a ", 16.0, 0)
+    near("the second after the first", opt(b, 1, "x"), 10.0 + w1)
+    near("the third after the second", opt(b, 2, "x"), 10.0 + w1 + wide("bc", 16.0, 1))
+    is("a tspan's own colour", opt(b, 1, "color"), "red")
+    is("and weight", "${opt(b, 0, "bold")}${opt(b, 1, "bold")}${opt(b, 2, "bold")}", "010")
+
+    c = svg("<text x='100' y='20' text-anchor='middle'>\n   <tspan>abcd</tspan>\n   <tspan x='100' dy='1em'>e<tspan font-size='32'>f</tspan></tspan>\n  </text>")
+    say("the source's line ends are not words", record.backend_call_count(c) == 3)
+    near("a line in the middle", opt(c, 0, "x"), 80.8)
+    we = wide("e", 16.0, 0)
+    both = we + wide("f", 32.0, 0)
+    near("one of two runs, as one", opt(c, 1, "x"), 100.0 - both / 2.0)
+    near("its second run", opt(c, 2, "x"), 100.0 - both / 2.0 + we)
+    near("on the line below", opt(c, 2, "y"), 36.0)
+    is("in its own size", opt(c, 2, "textSize"), "32")
+
+    d = svg("<text x='10' y='20'><tspan x='5' y='50'>p</tspan></text>")
+    near("a tspan's own y", opt(d, 0, "y"), 50.0)
+
+    // ─── turned ───
+    e = svg("<text x='10' y='20' transform='rotate(90 10 20)'>down</text>")
+    near("turned with its transform", opt(e, 0, "angle"), 90.0)
+    near("about where it starts", opt(e, 0, "x"), 10.0)
+    f = svg("<g transform='rotate(-90 50 100)'><text x='50' y='100' text-anchor='middle'>abcd</text></g>")
+    near("a group's turn", opt(f, 0, "angle"), -90.0)
+    near("reads up through its middle", opt(f, 0, "x"), 50.0)
+    near("from half its length below", opt(f, 0, "y"), 119.2)
+    h = svg("<text x='10' y='20' transform='translate(5 5) scale(2)'>level</text>")
+    is("level text has no angle", opt(h, 0, "angle"), "-")
+    m = svg("<text x='10' y='20' transform='scale(-1 1)'>mirrored</text>")
+    is("nor has mirrored text", opt(m, 0, "angle"), "-")
+
+    off = offscreen(200, 200)
+    frame(off) { text_sized(100.0, 20.0, 30.0, "HHHHHH") { fill("black"); transform("rotate(90 100 20)") } }
+    down = inked(off, 95, 15, 135, 200)
+    along = inked(off, 140, 0, 200, 40)
+    say("drawn down the page (${down}), not along it (${along})", down > 300 && along == 0)
+    near("in a draw list too", draw_op(draw_list(off), 0, "angle"), 90.0)
+
+    // ─── colours, and a style sheet's shared rule ───
+    p = offscreen(20, 10)
+    frame(p) { rect(0, 0, 10, 10) { fill("#f00f") }; rect(10, 0, 10, 10) { fill("#0f00") } }
+    _ = offscreen.pixels(p)
+    r0, g0, _b0, a0 = pixel_at(p, 5, 5)
+    say("#rgba", r0 == 255 && g0 == 0 && a0 == 255)
+    _r1, _g1, _b1, a1 = pixel_at(p, 15, 5)
+    say("#rgba with no alpha is clear", a1 == 0)
+
+    q = svg("<style>.a, .b { fill: red } .b { fill: blue }</style><rect class='a' width='5' height='5'/><rect class='b' width='5' height='5'/>")
+    is("one selector of two kept its rule", opt(q, 0, "fillColor"), "red")
+    is("the other took the later one", opt(q, 1, "fillColor"), "blue")
+
+    // ─── along a path ───
+    curve = "<path id='p' d='M 20 100 H 120 V 200'/>"
+    u = svg("<defs>${curve}</defs><text><textPath href='#p' startOffset='50%'>I</textPath><textPath href='#p' startOffset='75%' text-anchor='middle' fill='red'>I</textPath><textPath href='#p' startOffset='110%'>gone</textPath></text>")
+    say("the words on a path, and not those past its end", record.backend_call_count(u) == 2)
+    near("where the path has got to", opt(u, 1, "x"), 120.0)
+    near("in the middle there", opt(u, 1, "y"), 150.0 - wide("I", 16.0, 0) / 2.0)
+    near("turned as it goes", opt(u, 1, "angle"), 90.0)
+    is("in its own colour", opt(u, 1, "color"), "red")
+
+    // ─── markers ───
+    marker = "<marker id='m' markerWidth='4' markerHeight='4' refX='2' refY='2' orient='auto'><path d='M0 0L4 2L0 4z' fill='red'/></marker>"
+    line = svg("${marker}<line x1='10' y1='50' x2='60' y2='50' stroke='black' stroke-width='3' marker-end='url(#m)'/>")
+    say("a marker at the end of a line", record.backend_call_count(line) == 2)
+    is("as thick as its line asks", opt(line, 1, "points"), " M 54,44 66,50 54,56 Z")
+    is("with a fill of its own", opt(line, 1, "fillColor"), "red")
+    bend = svg("${marker}<polyline points='10,10 50,10 50,50' fill='none' stroke='black' style='marker-mid:url(#m)'/>")
+    say("one in the middle", record.backend_call_count(bend) == 2)
+    arc = svg("${marker}<path d='M10 50A40 40 0 0 1 90 50A40 40 0 0 1 10 50' fill='none' stroke='black' style='marker:url(#m)'/>")
+    say("none inside an arc", record.backend_call_count(arc) == 4)
+    say("nor any where there is no such marker", record.backend_call_count(svg("${marker}<path d='M0 0L5 5' stroke='red' marker-end='url(#n)'/>")) == 1)
+
+    // ─── filter functions, miter limits, clips of what is used ───
+    px = pixels.backend_new(100, 50)
+    _f = loader.load_svg(px, "<svg viewBox='0 0 100 50'><defs><rect id='r' width='100' height='10'/><use id='s' href='#r' y='10'/></defs><clipPath id='c'><use href='#s' y='10'/></clipPath><rect width='20' height='20' fill='#f00' style='filter: grayscale(100%) invert(1)'/><rect x='20' width='20' height='20' fill='#f00' filter='no-such(1)'/><rect x='50' width='50' height='50' fill='#00f' clip-path='url(#c)'/></svg>", 100.0, 50.0)
+    r2, g2, b2, _a2 = pixels.pixels_at(px, 10, 10)
+    say("a list of filter functions (${r2},${g2},${b2})", r2 == 201 && g2 == 201 && b2 == 201)
+    r3, _g3, _b3, _a3 = pixels.pixels_at(px, 30, 10)
+    say("one that is not known is left out", r3 == 255)
+    _r4, _g4, _b4, a4 = pixels.pixels_at(px, 75, 15)
+    _r5, _g5, _b5, a5 = pixels.pixels_at(px, 75, 25)
+    say("a clip of a <use> of a <use>", a4 == 0 && a5 == 255)
+    tips = ""
+    for (k = 0; k < 2; k++) {
+        v = pixels.backend_new(100, 100)
+        limit = "2"
+        if k == 1 { limit = "8" }
+        _v = loader.load_svg(v, "<svg viewBox='0 0 100 100'><path d='M30 90L50 30L70 90' fill='none' stroke='#000' stroke-width='10' stroke-miterlimit='${limit}'/></svg>", 100.0, 100.0)
+        _r6, _g6, _b6, a6 = pixels.pixels_at(v, 50, 20)
+        tips = "${tips} ${a6}"
+    }
+    is("the miter limit asked for", tips, " 0 255")
+    bare = offscreen.offscreen(100, 40)
+    offscreen.frame(bare) { vg.text_sized(5, 30, 30, "MMM") { vg.fill("none") } }
+    full = offscreen.offscreen(100, 40)
+    offscreen.frame(full) { vg.text_sized(5, 30, 30, "MMM") {} }
+    say("a text with fill none is not filled", inked(bare, 0, 0, 100, 40) == 0 && inked(full, 0, 0, 100, 40) > 100)
+
+    println("=== test_text_runs passed ===")
+}

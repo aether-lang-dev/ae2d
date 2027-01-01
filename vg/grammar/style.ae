@@ -146,17 +146,26 @@ push_style(ctx: ptr, attrs: ptr, tag: string, class_name: string) {
     cascade_one(merged, "stroke-width",   attrs, inline_style, css, parent)
     cascade_one(merged, "stroke-linecap", attrs, inline_style, css, parent)
     cascade_one(merged, "stroke-linejoin",attrs, inline_style, css, parent)
+    cascade_one(merged, "stroke-miterlimit",attrs, inline_style, css, parent)
     cascade_one(merged, "stroke-dasharray", attrs, inline_style, css, parent)
     cascade_one(merged, "stroke-dashoffset", attrs, inline_style, css, parent)
     cascade_one(merged, "stroke-opacity", attrs, inline_style, css, parent)
     cascade_one(merged, "fill-opacity",   attrs, inline_style, css, parent)
     cascade_one(merged, "fill-rule",      attrs, inline_style, css, parent)
-    cascade_one(merged, "opacity",        attrs, inline_style, css, parent)
+    // (the loader draws a group's opacity as the group's: nothing inherits it)
+    if context.ctx_effects(ctx) == 0 { cascade_one(merged, "opacity", attrs, inline_style, css, parent) }
     cascade_one(merged, "font-size",      attrs, inline_style, css, parent)
     cascade_one(merged, "font-family",    attrs, inline_style, css, parent)
     cascade_one(merged, "font-weight",    attrs, inline_style, css, parent)
     cascade_one(merged, "font-style",     attrs, inline_style, css, parent)
     cascade_one(merged, "text-anchor",    attrs, inline_style, css, parent)
+    if context.ctx_has_markers(ctx) == 1 {
+        // (the short word is CSS's alone: as an attribute it says nothing)
+        cascade_one(merged, "marker", inline_style, inline_style, css, parent)
+        cascade_one(merged, "marker-start", attrs, inline_style, css, parent)
+        cascade_one(merged, "marker-mid",   attrs, inline_style, css, parent)
+        cascade_one(merged, "marker-end",   attrs, inline_style, css, parent)
+    }
     if context.ctx_effects(ctx) == 0 {
         cascade_one(merged, "filter",         attrs, inline_style, css, parent)
         cascade_one(merged, "clip-path",      attrs, inline_style, css, parent)
@@ -201,6 +210,7 @@ resolve_style(ctx: ptr, attrs: ptr, tag: string, class_name: string) -> ptr {
     cascade_one(merged, "stroke-width",   attrs, inline_style, css, parent)
     cascade_one(merged, "stroke-linecap", attrs, inline_style, css, parent)
     cascade_one(merged, "stroke-linejoin",attrs, inline_style, css, parent)
+    cascade_one(merged, "stroke-miterlimit",attrs, inline_style, css, parent)
     cascade_one(merged, "stroke-dasharray", attrs, inline_style, css, parent)
     cascade_one(merged, "stroke-dashoffset", attrs, inline_style, css, parent)
     cascade_one(merged, "stroke-opacity", attrs, inline_style, css, parent)
@@ -212,6 +222,13 @@ resolve_style(ctx: ptr, attrs: ptr, tag: string, class_name: string) -> ptr {
     cascade_one(merged, "font-weight",    attrs, inline_style, css, parent)
     cascade_one(merged, "font-style",     attrs, inline_style, css, parent)
     cascade_one(merged, "text-anchor",    attrs, inline_style, css, parent)
+    if context.ctx_has_markers(ctx) == 1 {
+        // (the short word is CSS's alone: as an attribute it says nothing)
+        cascade_one(merged, "marker", inline_style, inline_style, css, parent)
+        cascade_one(merged, "marker-start", attrs, inline_style, css, parent)
+        cascade_one(merged, "marker-mid",   attrs, inline_style, css, parent)
+        cascade_one(merged, "marker-end",   attrs, inline_style, css, parent)
+    }
     if context.ctx_effects(ctx) == 0 {
         cascade_one(merged, "filter",         attrs, inline_style, css, parent)
         cascade_one(merged, "clip-path",      attrs, inline_style, css, parent)
@@ -252,7 +269,7 @@ _one_colour(style: ptr, key: string, colour: string) {
 // (clip-path, mask, filter).
 own_property(ctx: ptr, attrs: ptr, tag: string, class_name: string, key: string) -> string {
     v, _ = map.get_string(attrs, key)
-    if v != null { return v }
+    if v != null && string.equals(key, "marker") == 0 { return v }
     out = ""
     st, _s = map.get_string(attrs, "style")
     if st != null {

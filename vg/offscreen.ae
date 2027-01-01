@@ -50,6 +50,8 @@ exports (
     pointer_cursor, pointer_tooltip
 )
 
+import vg.grammar.context
+import vg.geom.transform as xf
 import vg
 import vg.backend.pixels
 import vg.backend.record
@@ -328,11 +330,14 @@ _text_op_as_path(rec: ptr, opts: ptr) -> ptr {
     ctx = factories.create_aevg_context(fopts)
     free(fopts)
     po = map.new()
+    turn = _opt_f(opts, "angle", 0.0)
+    if turn != 0.0 { context.transform_push(ctx, xf.affine_rotate_about(turn, x, y)) }
     _ = map.put(po, "points", shapes.mapped_points(ctx, d))
     vg.context_free(ctx)
     _ = map.put(po, "text", txt)
     color, _c = map.get_string(opts, "color")
     if color == null { color = "black" }
+    if string.equals(color, "none") == 1 { color = "" }     // (as a path says it)
     _ = map.put(po, "fillColor", color)
     sc, _s = map.get_string(opts, "strokeColor")
     if sc != null {
