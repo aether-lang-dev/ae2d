@@ -48,6 +48,7 @@ exports (
     image_set_pixels, image_set_bytes, image_set_fit, image_pixel_w, image_pixel_h, image_box,
     use_font, typeface, outline_font, text_paths, text_paths_width, text_paths_ascent, text_paths_descent,
     font_open, text_paths_in, text_path_in, text_paths_width_in, text_paths_ascent_in, text_paths_descent_in, text_path, text_path_anchored,
+    text_line, text_line_in, text_line_width, text_line_width_in,
     text_polypath, text_polypath_in, text_polypath_chords, text_polypath_chords_in, font_chosen, system_face, system_face_of, text_face,
     fill, stroke, opacity, transform, linecap, linejoin, dash, dash_offset, fill_rule,
     // Definitions and CSS for the scene; a shape's clip path, class and id.
@@ -117,6 +118,7 @@ import vg.svg.parser
 import vg.svg.writer
 import vg.font
 import vg.faces
+import vg.runs
 import vg.host
 import vg.svg.loader
 import vg.grammar.defs as vgdefs
@@ -1048,6 +1050,56 @@ text_path_anchored(_ctx: ptr, x: float, y: float, size: float,
     if string.equals(anchor, "middle") == 1 { ax = x - w / 2.0 }
     if string.equals(anchor, "end") == 1 { ax = x - w }
     return text_path(_ctx, ax, y, size, txt)
+}
+
+// A line of text in whatever it is written in: what the outline font has is
+// drawn as text_path draws it, and what it has not (an emoji, Japanese,
+// Arabic) as text() does, by the system, which finds a font that has it.
+// vg.runs says which is which. It is a g(): its block's fill, transform and
+// opacity are of the whole line, though an emoji in colour keeps its own.
+//
+//   text_line(12, 40, 20, "Hi 👋 there") { fill("#222") }
+//
+// A right-to-left line is the system's altogether, and is laid out by it.
+text_line(_ctx: ptr, x: float, y: float, size: float, txt: string) -> ptr {
+    return text_line_in(_ctx, faces.outline_font(), x, y, size, txt)
+}
+
+// In a font of the caller's own (font_open).
+text_line_in(_ctx: ptr, fh: ptr, x: float, y: float, size: float, txt: string) -> ptr {
+    line = g(_ctx)
+    n = string.length(txt)
+    for (at = 0; at < n; ) {
+        end, mine = _run_end(fh, txt, at)
+        run = string.substring(txt, at, end)
+        if mine == 1 { _p = text_path_in(line, fh, x, y, size, run) } else { _t = text_sized(line, x, y, size, run) }
+        x = x + _run_width(fh, run, mine, size)
+        at = end
+    }
+    return line
+}
+
+// How wide text_line draws it: text_paths_width, where the font has it all.
+text_line_width(txt: string, size: float) -> float {
+    return text_line_width_in(faces.outline_font(), txt, size)
+}
+text_line_width_in(fh: ptr, txt: string, size: float) -> float {
+    wide = 0.0
+    n = string.length(txt)
+    for (at = 0; at < n; ) {
+        end, mine = _run_end(fh, txt, at)
+        wide = wide + _run_width(fh, string.substring(txt, at, end), mine, size)
+        at = end
+    }
+    return wide
+}
+_run_end(fh: ptr, txt: string, from: int) -> (int, int) {
+    if fh == null { return string.length(txt), 0 }   // no font: all the system's
+    end, mine = runs.run_end(fh, txt, from)
+    return end, mine
+}
+_run_width(fh: ptr, run: string, mine: int, size: float) -> float {
+    return if mine == 1 { text_paths_width_in(fh, run, size) } else { text_width(size, run) }
 }
 
 // text differs from the other shapes: shapes.shape_text takes a

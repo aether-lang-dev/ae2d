@@ -1,0 +1,103 @@
+// vg/test/test_runs.ae: which parts of a line the font draws and which the
+// system does. Open Sans is stood in for by what moi's ports found in it.
+
+import vg
+import vg (text_line, text_line_width, text_paths_width, fill, scene_svg)
+import vg.offscreen
+import vg.offscreen (offscreen, frame, offscreen_free, offscreen_scene)
+import vg.runs
+import vg.font
+import std.string
+
+extern exit(code: int)
+
+// What Open Sans has of what is below: Latin, Greek and Cyrillic, accents, a
+// few signs; not the heart, the tick or the arrow.
+open_sans(cp: int) -> int {
+    if cp < 32 { return 0 }
+    return cp < 0x530 || (cp >= 0x1E00 && cp < 0x2000) || (cp >= 0x2010 && cp <= 0x2044) ||
+        cp == 0x20AC || cp == 0x2264
+}
+
+// "P[Hi ]S[👋]P[ there]"
+told(txt: string) -> string {
+    out = ""
+    n = string.length(txt)
+    for (at = 0; at < n; ) {
+        end, mine = runs.run_end_by(txt, at, open_sans)
+        if end <= at { return "${out} stuck at ${at}" }
+        out = "${out}${if mine == 1 { \"P\" } else { \"S\" }}[${string.substring(txt, at, end)}]"
+        at = end
+    }
+    return out
+}
+
+check(what: string, txt: string, want: string) {
+    got = told(txt)
+    if string.equals(got, want) == 1 { println("  PASS: ${what}") } else {
+        println("  FAIL: ${what}: got ${got}, want ${want}")
+        exit(1)
+    }
+}
+all_of(what: string, kind: string, txt: string) { check(what, txt, "${kind}[${txt}]") }
+
+main() {
+    println("test_runs: who draws what")
+    all_of("letters only", "P", "Hello")
+    check("nothing", "", "")
+    check("an emoji between words", "Hi 👋 there", "P[Hi ]S[👋]P[ there]")
+    check("a family, one character joined", "👨‍👩‍👧 ok", "S[👨‍👩‍👧]P[ ok]")
+    check("a flag", "GB 🇬🇧!", "P[GB ]S[🇬🇧]P[!]")
+    check("a skin tone", "👍🏽 yes", "S[👍🏽]P[ yes]")
+    check("a keycap, whose 1 the font has", "1️⃣ first", "S[1️⃣]P[ first]")
+    check("a heart asked for as an emoji", "I ❤️ it", "P[I ]S[❤️]P[ it]")
+    check("one not asked for", "I ❤ it", "P[I ]S[❤]P[ it]")
+    check("a tick and an arrow", "✓ done → next", "S[✓]P[ done ]S[→]P[ next]")
+    all_of("Greek and Cyrillic", "P", "Ελλάδα Привет")
+    all_of("an accent by itself", "P", "café open")
+    all_of("signs", "P", "x² ≤ ½ €5")
+    all_of("Hebrew, and the space in it", "S", "שלום עולם")
+    all_of("Persian", "S", "سلام دنیا")
+    all_of("Persian with U+200C", "S", "می‌خواهم")
+    all_of("Devanagari", "S", "नमस्ते")
+    all_of("Thai", "S", "สวัสดี")
+    check("Japanese, then Latin", "日本語 text", "S[日本語]P[ text]")
+    all_of("Hangul", "S", "한국어")
+    all_of("two emoji and the space between", "S", "👋 👋")
+    check("a space at the end", "👋 ", "S[👋]P[ ]")
+    // The system puts these in order; side by side from the left they are not.
+    all_of("mixed direction", "S", "Note: سلام (3) ok")
+    // A long line, past the piece that is looked at for one character.
+    many = ""
+    for (i = 0; i < 60; i++) { many = "${many}日本語" }
+    all_of("a long run", "S", many)
+
+    println("test_runs: a font that has them all the same")
+    f = font.font_load("fonts/DejaVuSans-Bold.ttf")
+    end, mine = runs.run_end(f, "✓ done", 0)
+    if mine != 1 || end != string.length("✓ done") { println("  FAIL: DejaVu has a tick: ${end} ${mine}"); exit(1) }
+    println("  PASS: DejaVu draws its own tick")
+    _e, arabic = runs.run_end(f, "سلام", 0)
+    if arabic != 0 { println("  FAIL: DejaVu's Arabic letters, unjoined"); exit(1) }
+    println("  PASS: its Arabic is the system's to join")
+
+    println("test_runs: drawn")
+    plain = text_line_width("Hello", 20.0)
+    if plain != text_paths_width("Hello", 20.0) || plain <= 0.0 { println("  FAIL: the font's own width"); exit(1) }
+    println("  PASS: a line the font has is as wide as its outlines")
+    off = offscreen(200, 40)
+    frame(off) { text_line(4, 30, 20, "Hi 👋🏽 there") { fill("#123456") } }
+    svg, note = scene_svg(offscreen_scene(off))
+    shape = ""
+    for (i = 0; i < string.length(svg); i++) {
+        if string.char_at(svg, i) != 60 { continue }   // "<", and which element it is
+        c = string.char_at(svg, i + 1)
+        if c == 103 { shape = "${shape}(" }
+        if c == 47 && string.char_at(svg, i + 2) == 103 { shape = "${shape})" }
+        if c == 112 { shape = "${shape}P" }
+        if c == 116 { shape = "${shape}S" }
+    }
+    if string.equals(shape, "(PSP)") == 0 || string.length(note) > 0 { println("  FAIL: drawn as ${shape} ${note}"); exit(1) }
+    println("  PASS: one group, of outlines, the system's text and outlines")
+    offscreen_free(off)
+}
