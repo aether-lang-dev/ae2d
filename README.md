@@ -424,7 +424,7 @@ there says so.
 - `tests/gpuscene_demo`: a vg picture in a `gpuview`, a pixel read back off
   the GPU before and after a change.
 - `vg/test/test_svg_paint.ae`: an SVG's gradients under a turn and in a box
-  that is not square, several stops at one place, `currentColor`,
+  that is not square, several stops at one place, what one has by href, `currentColor`,
   `mix-blend-mode`, and a path that goes on after a `Z`, by a browser's pixels.
 - `vg/test/test_records.ae` and `test_pixels_property`: every reference
   scene, and scenes from seeds through a run of changes, by way of records

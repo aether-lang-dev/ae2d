@@ -298,6 +298,18 @@ main() {
     cp_e2e = context.get_clip_path(ctx_e2e2, "clip1")
     assert_eq_int("e2e2: clipPath 1 shape",      defs.clip_path_shape_count(cp_e2e), 1)
 
+    // ─── The same from one whose tree is gone: only its definition is left
+    ctx_gone = mk_test_ctx()
+    was = parser.parse_svg("<svg><linearGradient id='far' x1='3' spreadMethod='reflect'/><linearGradient id='near' href='#far' gradientUnits='userSpaceOnUse'/></svg>")
+    context.register_node(ctx_gone, "far", parser.node_child_at(was, 0))
+    _f = defs.parse_gradient(ctx_gone, parser.node_child_at(was, 1))
+    now = parser.parse_svg("<svg><linearGradient id='it' href='#near' x2='9'/></svg>")
+    it = defs.parse_gradient(ctx_gone, parser.node_child_at(now, 0))
+    assert_eq_str("href: an earlier call's units", defs.gradient_units(it), "userSpaceOnUse")
+    assert_eq_str("href: and what that one had by href", defs.gradient_spread_method(it), "reflect")
+    assert_near("href: a coordinate of it", defs.gradient_x1(it), 3.0)
+    assert_near("href: beside its own", defs.gradient_x2(it), 9.0)
+
     // ─── Gradient xlink:href stop inheritance ────────────────────
     // A radialGradient with href to a base linearGradient (carrying the
     // stops) and no own <stop>s inherits the base's stops. The base node must

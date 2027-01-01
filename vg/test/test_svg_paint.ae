@@ -63,6 +63,15 @@ main() {
     past = "<linearGradient id='g' gradientUnits='userSpaceOnUse' x2='50'><stop offset='0' stop-color='#f00'/><stop offset='1' stop-color='#0f0'/><stop offset='1' stop-color='#00f'/></linearGradient>"
     looks("past the end, the last", "${past}<rect width='100' height='100' fill='url(#g)'/>", 75, 50, 0, 0, 255, 255)
 
+    // one that hrefs another has all it does not say itself, from however far
+    base = "<linearGradient id='a' gradientUnits='userSpaceOnUse' x2='100' spreadMethod='repeat' gradientTransform='scale(.5)'>${DARK}</linearGradient>"
+    looks("gradientUnits by href", "${base}<linearGradient id='g' x2='200' href='#a'/><rect x='50' width='50' height='100' fill='url(#g)'/>", 75, 50, 192, 192, 192, 255)
+    looks("its transform and coordinates, two hrefs off", "${base}<linearGradient id='b' href='#a'/><linearGradient id='g' href='#b'/><rect width='100' height='100' fill='url(#g)'/>", 25, 50, 128, 128, 128, 255)
+    looks("its spreadMethod", "${base}<linearGradient id='g' href='#a'/><rect width='100' height='100' fill='url(#g)'/>", 60, 50, 54, 54, 54, 255)
+    looks("its own word before that", "${base}<linearGradient id='g' href='#a' spreadMethod='pad'/><rect width='100' height='100' fill='url(#g)'/>", 60, 50, 255, 255, 255, 255)
+    looks("a radial one's too, in any order", "<radialGradient id='g' href='#a'/><radialGradient id='a' gradientUnits='userSpaceOnUse' cx='100' cy='0' r='50'>${DARK}</radialGradient><rect width='100' height='100' fill='url(#g)'/>", 75, 0, 125, 125, 125, 255)
+    looks("a ring of them ends", "<linearGradient id='g' href='#a'/><linearGradient id='a' href='#g'/><rect width='100' height='100' fill='url(#g)'/><rect width='9' height='9' fill='#f00'/>", 4, 4, 255, 0, 0, 255)
+
     flat = "<linearGradient id='g'><stop offset='0' stop-color='#f00'/><stop offset='1' stop-color='#f00'/></linearGradient>"
     looks("fill-opacity is a gradient's too", "${flat}<rect width='100' height='100' fill='url(#g)' fill-opacity='.5'/>", 50, 50, 255, 0, 0, 128)
     looks("and opacity", "${flat}<rect width='100' height='100' fill='url(#g)' opacity='.25'/>", 50, 50, 255, 0, 0, 64)
