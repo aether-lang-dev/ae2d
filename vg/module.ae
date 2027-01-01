@@ -1207,7 +1207,7 @@ struct VgKept {
 // captured: an index or a handle that the next frame may change is to be in
 // the version. Inside another kept(), or in a live region (which is made
 // afresh), it is a g() that always makes what is in it.
-kept(_ctx: ptr, name: string, version: string, draw: fn) -> ptr {
+kept(_ctx: ptr, name: string, version: string, draw: fn(@keep ptr)) -> ptr {
     scene = node_scene(_ctx)
     s = scene as *VgScene
     if s.deferred == 0 || s.keeping == 1 || s.nodes != null {

@@ -15,6 +15,11 @@ say(label: string, ok: int) {
 }
 is(label: string, got: int, want: int) { say("${label} (${got})", got == want) }
 
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+struct Held { node: ptr }
+hold(h: *Held, node: @keep ptr) { h.node = node }
+
 var g_made: int = 0
 var g_clicks: int = 0
 
@@ -76,6 +81,18 @@ main() {
     is("one a frame did without is made again", g_made, 4)
     vg.scene_clear(sc)
     offscreen_free(off)             // (freed while it waits to be asked for)
+
+    // What it is given may be kept by a function of the app's.
+    off2 = offscreen(20, 20)
+    frame(off2) {}
+    held = malloc(sizeof(Held)) as *Held
+    _h2 = kept(vg.vg_root(offscreen_scene(off2)), "a", "") callback |into: @keep ptr| { hold(held, into) }
+    rect(held.node, 0, 0, 20, 20) { fill("red") }
+    _p = offscreen.pixels(off2)
+    r4, _g4, _b4, _a4 = pixel_at(off2, 10, 10)
+    is("the node it is given, kept", r4, 255)
+    offscreen_free(off2)
+    free(held)
 
     // What it is for: a thousand shapes that are as they were.
     a = offscreen(400, 400)

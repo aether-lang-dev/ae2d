@@ -5,6 +5,7 @@ import std.string
 import std.mem
 import vg
 import vg.offscreen
+import ae2d.pixmap
 
 extern exit(code: int)
 extern malloc(size: int) -> ptr
@@ -26,6 +27,18 @@ px(p: ptr, i: int, r: int, g: int, b: int, a: int) {
     _2 = mem.set_byte(p, i * 4 + 1, g)
     _3 = mem.set_byte(p, i * 4 + 2, b)
     _4 = mem.set_byte(p, i * 4 + 3, a)
+}
+
+// A picture shrunk and turned, as one number: what every sample weighs is the
+// same there, and the sum is taken a quick way. The number is the slow way's.
+shrunk() -> string {
+    src = malloc(40 * 50 * 4)
+    for (i = 0; i < 2000; i++) { px(src, i, i * 7 % 256, i * 13 % 251, i * 29 % 241, 255 - i % 4 * 85) }
+    out = pixmap.turned(src, 40, 3, 2, 36, 47, 0, 12.0, 4.0, 0.375, 0.125, 0.0 - 0.1875, 0.4375, 32, 32)
+    n = pixmap.sum_bytes(out, 32 * 32 * 4)
+    free(out)
+    free(src)
+    return "${n}"
 }
 
 main() {
@@ -104,5 +117,7 @@ main() {
     is(off, "the mask turns with it: shown at the top", 140, 105, 250, 0, 0, 255)
     is(off, "and hidden at the bottom", 140, 175, 0, 0, 0, 0)
     free(q)
+    println("shrunk and turned")
+    ok("the bytes it always was: ${shrunk()}", string.equals(shrunk(), "8379216003588234107"))
     println("all pass")
 }
