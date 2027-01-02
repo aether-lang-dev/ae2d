@@ -177,6 +177,21 @@ And a circle, rectangle, line or path that is as it was at the last flush, in a
 style, colours and points are not worked out again until something they came
 from changes.
 
+Text drawn as outlines (`text_path`) may go from the right. A line with Hebrew
+in it is put in the order it is read in, with its numbers, brackets and English
+words where they belong, and the same on every system. `text_paths_spans` says
+where a word of it lies, and `face_with` finds a face for a script that the
+outline font has not. Letters that join are not joined: Arabic comes out in
+order but letter by letter, and Hindi is not right yet.
+
+```aether
+line = "שלום world"
+f = face_with(0x5D0, 0, 0)                     // a face that has an alef
+at = text_paths_spans_in(f, line, 0, 8, 20)    // its first word, by bytes
+rect(at[0], 0, at[1] - at[0], 26) { fill("gold") }
+text_path_in(f, 0, 20, 20, line) { fill("black") }
+```
+
 It needs no window. What it would ask of a program that has one, such as the
 width of the system's own text, is in `vg/host.ae`, with answers of its own
 for a program that has none. aether-ui is the toolkit it came from and has the

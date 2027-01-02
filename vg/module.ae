@@ -47,9 +47,9 @@ exports (
     icon, icon_open, icon_free, icon_w, icon_h,
     image_set_pixels, image_set_bytes, image_set_fit, image_pixel_w, image_pixel_h, image_box,
     use_font, typeface, outline_font, text_paths, text_paths_width, text_paths_ascent, text_paths_descent,
-    font_open, text_paths_in, text_path_in, text_paths_width_in, text_paths_ascent_in, text_paths_descent_in, text_path, text_path_anchored,
+    font_open, text_paths_in, text_path_in, text_paths_width_in, text_paths_spans, text_paths_spans_in, text_paths_ascent_in, text_paths_descent_in, text_path, text_path_anchored,
     text_line, text_line_in, text_line_width, text_line_width_in,
-    text_polypath, text_polypath_in, text_polypath_chords, text_polypath_chords_in, font_chosen, system_face, system_face_of, text_face,
+    text_polypath, text_polypath_in, text_polypath_chords, text_polypath_chords_in, font_chosen, system_face, system_face_of, text_face, face_with,
     fill, stroke, opacity, transform, linecap, linejoin, dash, dash_offset, fill_rule,
     // Definitions and CSS for the scene; a shape's clip path, class and id.
     defs, css, clip_path, clip_rect, css_class, css_id, css_style,
@@ -925,6 +925,9 @@ font_chosen() -> int { return faces.font_chosen() }
 system_face(bold: int, italic: int, monospace: int) -> ptr { return faces.system_face(bold, italic, monospace) }
 system_face_of(bold: int, italic: int, monospace: int, serif: int) -> ptr { return faces.system_face_of(bold, italic, monospace, serif) }
 text_face(family: string, bold: int, italic: int, monospace: int) -> ptr { return faces.text_face(family, bold, italic, monospace) }
+// A face that has the character `cp`, for a word in a script the outline font
+// has not: text_path_in(face_with(cp, 0, 0), ...). Null when none here has.
+face_with(cp: int, bold: int, italic: int) -> ptr { return faces.face_with(cp, bold, italic) }
 
 // The current outline font, as use_font set it (or the first one found,
 // as text_paths would use), for vg.font's questions about it; null when no
@@ -1001,6 +1004,22 @@ text_paths_width(txt: string, size: float) -> float {
 text_paths_width_in(fh: ptr, txt: string, size: float) -> float {
     if fh == null { return 0.0 }
     return font.font_text_width(fh, txt) * size / (font.font_upem(fh) * 1.0)
+}
+
+// Where a part of a line of text_path type lies, along from its start: bytes
+// `from` up to `to` of txt, as pairs of a left and a right edge. One pair, or
+// more where the line goes both ways (Hebrew with an English word in it).
+//
+//   at = string.index_of(line, word)
+//   sp = text_paths_spans(line, at, at + string.length(word), 20)
+//   rect(x + sp[0], y - 20, sp[1] - sp[0], 26) { fill("#fd6") }
+text_paths_spans(txt: string, from: int, to: int, size: float) -> float[] {
+    return text_paths_spans_in(faces.outline_font(), txt, from, to, size)
+}
+text_paths_spans_in(fh: ptr, txt: string, from: int, to: int, size: float) -> float[] {
+    spans = font.font_text_spans(fh, txt, from, to)
+    for (i = 0; i < spans.len; i++) { spans[i] = spans[i] * size / (font.font_upem(fh) * 1.0) }
+    return spans
 }
 
 // How far the outline font rises above the baseline, and falls below it,

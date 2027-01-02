@@ -18,7 +18,9 @@
 //
 // What stays here is what aether-ui draws on top of it:
 //   * UTF-8 text runs (font_text_outlines decodes multi-byte sequences),
-//     laid out with pair kerning (font_text_outlines / font_text_width).
+//     laid out with pair kerning (font_text_outlines / font_text_width). A
+//     line with right-to-left letters in it is put in the order it is seen
+//     in (vg/bidi.ae); letters that join, as Arabic's do, are not joined.
 //   * Flattening: the font's quadratic contours follow the TrueType
 //     on/off-curve convention — runs of off-curve control points imply
 //     on-curve midpoints between them; a contour with NO on-curve point
@@ -34,9 +36,9 @@ exports (
     font_load, font_ok, font_last_error, font_upem, font_nglyphs, font_ascender, font_descender, font_name,
     font_is_monospace, font_is_serif,
     font_load_face, font_plain_is, font_is_italic, font_leant, font_lean, font_glyph_index, font_covered, font_own_sample, font_glyph_advance, font_kern, font_text_width,
-    font_glyph_outlines, font_text_outlines, font_text_outlines_norm, font_text_layout,
+    font_glyph_outlines, font_text_outlines, font_text_outlines_norm, font_text_layout, font_text_spans,
     outl_ok, outl_npts, outl_nctrs, outl_px, outl_py, outl_ctr_end,
-    outl_adv, outl_free, utf8_at
+    outl_adv, outl_free, utf8_at, utf8_encode
 )
 
 import std.truetype
@@ -47,6 +49,7 @@ import std.mem
 import std.bytes
 import std.fs
 import std.list
+import vg.bidi
 
 extern malloc(size: int) -> ptr
 extern free(p: ptr)
@@ -303,11 +306,14 @@ font_own_sample(fp: ptr, count: int) -> string {
     return out
 }
 
-// One codepoint (below U+10000) as a UTF-8 string.
+// One codepoint as a UTF-8 string.
 utf8_encode(cp: int) -> string {
     if cp < 128 { return string.from_char(cp) }
     if cp < 2048 {
         return "${string.from_char(192 + cp / 64)}${string.from_char(128 + cp % 64)}"
+    }
+    if cp > 0xFFFF {
+        return "${string.from_char(240 + cp / 262144)}${string.from_char(128 + (cp / 4096) % 64)}${string.from_char(128 + (cp / 64) % 64)}${string.from_char(128 + cp % 64)}"
     }
     return "${string.from_char(224 + cp / 4096)}${string.from_char(128 + (cp / 64) % 64)}${string.from_char(128 + cp % 64)}"
 }
@@ -359,6 +365,7 @@ cont(text: string, n: int, i: int) -> int {
 // Advance width of a UTF-8 run in FONT UNITS, kerning applied.
 font_text_width(fp: ptr, text: string) -> float {
     if fp == null { return 0.0 }
+    if bidi.plain(text) == 0 { return _set_line(fp, text).adv }
     n = string.length(text)
     penx = 0.0
     prev = -1
@@ -558,6 +565,12 @@ font_glyph_outlines(fp: ptr, gid: int, steps: int) -> ptr {
 font_text_outlines(fp: ptr, text: string, steps: int) -> ptr {
     o = mk_outl()
     if fp == null { o.ok = 0; return o as ptr }
+    if bidi.plain(text) == 0 {
+        set = _set_line(fp, text)
+        for (k = 0; k < set.gids.len; k++) { glyph_outline(fp, set.gids[k], set.xs[k], steps, o) }
+        o.adv = set.adv
+        return o as ptr
+    }
     penx = 0.0
     prev = -1
     n = string.length(text)
@@ -582,6 +595,14 @@ font_text_layout(fp: ptr, text: string) -> (ptr, int) {
     n = string.length(text)
     out, _e = floatarr.new(n * 2 + 2)
     if fp == null { return out, 0 }
+    if bidi.plain(text) == 0 {
+        set = _set_line(fp, text)
+        for (k = 0; k < set.gids.len; k++) {
+            floatarr.set_unchecked(out, k * 2, set.gids[k] * 1.0)
+            floatarr.set_unchecked(out, k * 2 + 1, set.xs[k])
+        }
+        return out, set.gids.len
+    }
     penx = 0.0
     prev = -1
     count = 0
@@ -598,6 +619,111 @@ font_text_layout(fp: ptr, text: string) -> (ptr, int) {
         prev = gid
     }
     return out, count
+}
+
+// Where a part of a line lies: from byte `from` up to byte `to` of `text`, as
+// the line is set by the functions above. Pairs of a left and a right edge
+// in font units, from the left: one pair, or more for a part that is half in
+// words that go the one way and half in words that go the other. None for a
+// part with nothing to see in it.
+//
+//   where a caption's word is:  sp = font_text_spans(f, line, at, at + len)
+font_text_spans(fp: ptr, text: string, from: int, to: int) -> float[] {
+    let spans: float[] = []
+    if fp == null { return spans }
+    set = _set_line(fp, text)
+    for (k = 0; k < set.gids.len; k++) {
+        if set.at[k] < from || set.at[k] >= to || set.right[k] <= set.left[k] { continue }
+        last = spans.len - 1
+        if last >= 0 && set.left[k] - spans[last] < 0.01 && k > 0 && set.at[k - 1] >= from && set.at[k - 1] < to {
+            if set.right[k] > spans[last] { spans[last] = set.right[k] }
+            continue
+        }
+        spans.push(set.left[k])
+        spans.push(set.right[k])
+    }
+    return spans
+}
+
+// A line as it is set, a glyph at a time from the left: which, and where it is
+// drawn; the byte its character is at; and the room it takes, from `left` to
+// `right`, which for a mark over or under a letter is none.
+struct SetLine { gids: int[], xs: float[], at: int[], left: float[], right: float[], adv: float }
+
+// Kerned by who is beside whom on the page.
+_set_line(fp: ptr, text: string) -> SetLine {
+    l = bidi.line(text, -1)
+    let gids: int[] = []
+    let xs: float[] = []
+    let at: int[] = []
+    let left: float[] = []
+    let right: float[] = []
+    penx = 0.0
+    prev = -1
+    n = l.order.len
+    for (i = 0; i < n; ) {
+        c = l.order[i]
+        from_right = (l.levels[c] & 1) == 1
+        // The marks on a letter come before it here when it goes from the
+        // right (L3): it first, and then they.
+        marks = 0
+        if from_right {
+            while i + marks < n && bidi.kind_of(l.cps[l.order[i + marks]]) == 8 && (l.levels[l.order[i + marks]] & 1) == 1 { marks++ }
+            if i + marks >= n || (l.levels[l.order[i + marks]] & 1) == 0 || l.order[i + marks] + marks != c { marks = 0 }
+            c = l.order[i + marks]
+        }
+        cp = l.cps[c]
+        if cp == 0x200E || cp == 0x200F || cp == 0x061C { i = i + 1; continue }   // they only steer
+        gid = 0
+        if from_right { gid = font_glyph_index(fp, bidi.mirrored(cp)) }
+        if gid == 0 { gid = font_glyph_index(fp, cp) }
+        if prev >= 0 { penx = penx + font_kern(fp, prev, gid) * 1.0 }
+        wide = font_glyph_advance(fp, gid) * 1.0
+        gids.push(gid)
+        xs.push(penx)
+        at.push(l.at[c])
+        left.push(penx)
+        right.push(penx + wide)
+        for (m = marks - 1; m >= 0; m--) {
+            k = l.order[i + m]
+            mark = font_glyph_index(fp, l.cps[k])
+            gids.push(mark)
+            xs.push(penx + _mark_at(fp, l.cps[k], cp, gid, mark))
+            at.push(l.at[k])
+            left.push(penx)
+            right.push(penx)
+        }
+        penx = penx + wide
+        prev = gid
+        i = i + marks + 1
+    }
+    return SetLine { gids: gids, xs: xs, at: at, left: left, right: right, adv: penx }
+}
+
+// How far from a right-to-left letter's own start its mark is drawn. A font
+// says it by GPOS, which is not read here: the middle of the letter, but for
+// the dot of a shin, over its right arm, and of a sin and the holam, its left.
+_mark_at(fp: ptr, cp: int, of: int, letter: int, mark: int) -> float {
+    a, b = _glyph_sides(fp, letter)
+    c, d = _glyph_sides(fp, mark)
+    if cp == 0x5C1 { return b - d }
+    if cp == 0x5B9 && of == 0x5DC { return a - d }          // (a lamed's left is its tall stroke)
+    if cp == 0x5C2 || cp == 0x5B9 || cp == 0x5BA { return a - c }
+    return (a + b - c - d) / 2.0
+}
+
+_glyph_sides(fp: ptr, gid: int) -> (float, float) {
+    o = font_glyph_outlines(fp, gid, 2)
+    n = outl_npts(o)
+    a = 0.0
+    b = 0.0
+    for (i = 0; i < n; i++) {
+        x = outl_px(o, i)
+        if i == 0 || x < a { a = x }
+        if i == 0 || x > b { b = x }
+    }
+    outl_free(o)
+    return a, b
 }
 
 // Text run normalized for surface placement: bbox-centred on the origin,

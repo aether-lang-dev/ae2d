@@ -1,0 +1,157 @@
+// vg/test/test_bidi.ae: a line with right-to-left letters in it, in the order
+// it is seen in (vg.bidi), and as vg.font sets it.
+
+import std.string
+import std.floatarr
+import vg.bidi
+import vg.font
+
+extern exit(code: int)
+
+ok(what: string, good: bool) {
+    if good { println("  PASS: ${what}") } else {
+        println("  FAIL: ${what}")
+        exit(1)
+    }
+}
+
+same(what: string, got: string, want: string) {
+    if string.equals(got, want) == 1 { println("  PASS: ${what}") } else {
+        println("  FAIL: ${what}: got ${got}, want ${want}")
+        exit(1)
+    }
+}
+
+// The line as it is seen, from the left, brackets turned where they are.
+seen(s: string) -> string {
+    l = bidi.line(s, -1)
+    out = ""
+    for (i = 0; i < l.order.len; i++) {
+        k = l.order[i]
+        c = string.substring(s, l.at[k], l.at[k + 1])
+        if (l.levels[k] & 1) == 1 && bidi.mirrored(l.cps[k]) != l.cps[k] { c = font.utf8_encode(bidi.mirrored(l.cps[k])) }
+        out = "${out}${c}"
+    }
+    return out
+}
+
+// Lines of every kind of character there is, made at random, and the order
+// that both ICU and FriBidi put them in: the way the line goes as a whole (-1
+// by its first letter), its characters, and which of them is where.
+const CASES[] = [
+        "1|202c 2068 2069 3008 20 1e900 202c 23 202c 5d1 61c 9 29 5b0 20 31 4e00 3a 20 662 200b|19 18 17 15 16 14 13 12 11 10 9 7 5 4 3",
+        "-1|5d1 9 ad 3a 2b 628 3e 21 64b 202a 2066 5b0 9 64b 20 662 1e900 202c 5d1 4e00 200b 2f|13 14 18 16 15 19 21 12 11 8 7 6 5 4 3 1 0",
+        "1|200b 5b0 21 200f 9 3c 1f600 5d0 9 20 2067 5d 7d 202a 26 61 627 24 6f1|14 15 18 17 16 12 11 9 8 7 6 5 4 3 2 1",
+        "1|21 61 24 662 3e 2329 2b 2066 202a 300c 9 20 200e 1e900 64b 2c 23 ad|11 12 14 13 15 16 10 9 6 5 4 3 2 1 0",
+        "0|200e 5d1 628 4e00 202e 64b 662 2069 23 662 2c 200f 62 2068 202e 10800 ad 2d 40 32|0 2 1 3 19 18 17 15 12 11 10 9 8 6 5",
+        "1|61 202c 662 628 2e 20 2067 25 1e900 61 2d 5d0 24 200b 21 3e 2e 4e00 9 5d1 2067|19 18 17 16 15 14 12 11 10 9 8 7 5 4 3 0 2",
+        "0|627 25 2b 662 627 ad 200f 9 2069 202c 20 2066 64b 7b 5d0 5b0 9 2e 2d 31 24|6 4 3 2 1 0 7 10 12 13 15 14 16 19 20 18 17",
+        "0|2f 1e900 661 4e00 24 200e 24 5d 200b 662 2d 2b 21 62 24 6f1 64b 300 391 202c 4e00 627|0 2 1 3 4 5 6 7 9 10 11 12 13 14 15 16 17 18 20 21",
+        "-1|61c 627 23 32 2068 2c 5b0 1e900 391 2b 661 31 202e 2066 3a 232a 2c 2068 ad|10 11 14 15 16 9 8 7 6 5 3 2 1 0",
+        "0|ad 24 628 628 2026 3a 661 5d0 1e900 4e00 5b 300 61c 628 ad 5d0 40 9 2d 2d|1 8 7 6 5 4 3 2 9 10 11 15 13 12 16 17 18 19",
+        "0|23 5b0 200f 628 300d 61 2d 2026 2069 2d 61c 24 9 32 2069 23 202d 1f600 2b 20 24 62|0 1 3 2 4 5 6 7 9 11 10 12 13 15 17 18 19 20 21",
+        "1|61c 64b 2329 10800 20 23 26 31 5d0 29 9 2b 24 2d 2e 20 661 20 661 25 2066|19 18 17 16 15 14 13 12 11 10 9 8 7 6 5 4 3 2 1 0",
+        "1|2d 202b 2069 202c 20 31 23 3e 23 61c 26 661 1f600 5d1 20 9 9 20 2d 2068 5b0|20 18 17 16 15 14 13 12 11 10 9 8 7 5 6 4 0",
+        "1|64b 5b0 628 627 202c 64b ad 2c 300 24 2d 6f1 2f 200f 662 26 2069 3e 6f1 61c 662 10800|21 20 19 18 17 15 14 13 12 11 10 9 8 7 5 3 2 1 0",
+        "1|202d 2069 20 5d1 2d 20 200e ad 1f600 ad 628 61 61c 20 25 20 661 31 202c 20 3c 1f600|21 20 19 2 3 4 5 6 8 10 11 12 13 14 15 16 17",
+        "0|2026 21 2c 300d 2026 24 9 627 ad 1e900 5b 61c 64b 300 2068 4e00 9 5d1 200b 20 29|0 1 2 3 4 5 6 13 12 11 10 9 7 15 16 17 19 20",
+        "1|1e900 20 5d0 2069 24 628 25 2069 62 9 202d 61c 61c 32 ad 23 9 26 300d|17 18 16 11 12 13 15 9 8 6 5 4 2 1 0",
+        "0|61 2069 2f 300 200b 200e 300 21 61c 31 200b 9 9 661 662 202c 628 2067 5b0 2b 20 2066|0 2 3 5 6 7 9 8 11 12 16 13 14 19 18 20",
+        "0|2e 28 ad 20 9 4e00 200f 2d 2d 2d 202b 2e 61 200e 300 200e 21 2066 32 627 2b|0 1 3 4 5 18 19 20 16 12 13 14 15 11 9 8 7 6",
+        "1|23 627 10800 662 20 2067 300d 2026 64b 2069 4e00 5d1 23 2026 5b0 662 26 202a 2f 10800 2d|18 19 20 16 15 14 13 12 11 10 8 7 6 4 3 2 1 0",
+        "-1|2b 5d1 200e 628 25 9 661 64b 32 20 202c 4e00 628 2c 661 20 ad 200b|15 14 13 12 11 9 6 7 8 5 4 3 2 1 0",
+        "0|9 5d1 2066 2069 20 2b 5b 20 24 9 10800 31 200e 2026 202a 2c 200b 202d 1f600 20|0 8 7 6 5 4 1 9 11 10 12 13 15 18 19",
+        "-1|9 62 6f1 2d 9 5d0 3008 61c 1f600 9 202b 20 5d1 2e 3a 2d 628 20 4e00 24 300 2f|0 1 2 3 4 8 7 6 5 9 21 20 19 18 17 16 15 14 13 12 11",
+        "1|10800 202d 5d1 2e 9 4e00 7d 200f 200b 2f 627 5d1 ad 9 2066 7d 23 6f1 2d|15 16 17 18 13 5 6 7 9 10 11 4 2 3 0",
+        "-1|661 1f600 23 5b0 300c 627 6f1 661 26 200e 2d 2f 62 300d 61c ad 5d0 40|17 16 14 13 9 10 11 12 8 6 7 5 4 3 2 1 0",
+        "0|2329 661 628 627 26 24 9 200e 20 31 24 20 26 2d 24 31 5d0 1e900 62 62 2066 24|0 3 2 1 4 5 6 7 8 9 10 11 12 13 14 15 17 16 18 19 21",
+        "1|202a 3c 1f600 200f 662 21 ad 627 200b 2c 2d 202d 5d1 ad 24 32 31 2d 2b 64b 628|1 2 7 5 4 3 9 10 12 14 15 16 17 18 19 20",
+        "0|627 ad 1f600 200f 9 6f1 64b 23 202d 391 1e900 9 202d 661 3a 627 2067 61c 28 200b 64b|3 2 0 4 5 6 7 9 10 11 13 14 15 20 18 17",
+        "-1|202e 24 9 627 2b 61c 2068 61c 5d0 1e900 3009 627 20 2d 2d ad 4e00 2068 64b 10800|19 18 16 14 13 12 11 10 9 8 7 5 4 3 2 1",
+        "-1|202c 61c 26 1f600 4e00 5d0 200b 300 200b 2e 9 2e 200e 2066 6f1 5d 3c 662|14 15 16 17 12 11 10 9 7 5 4 3 2 1",
+        "1|200b 9 5d0 200f 5d1 32 202b 20 3e 2067 2b 300 64b 2b 23 7b 2f 2f 202d 200e 2066|5 19 17 16 15 14 13 12 11 10 8 7 4 3 2 1",
+        "0|61c 4e00 300 4e00 40 23 31 6f1 2d 1e900 20 661 391 628 2066 2067 2026 61 ad 627|0 1 2 3 4 5 6 7 8 11 10 9 12 13 19 17 16",
+        "-1|628 2026 5d0 21 5b0 6f1 5d1 200b 4e00 628 2069 2f 200e 20 2066 5d1 5d0 1f600 662 2066 10800 6f1|18 17 16 15 21 20 13 12 11 9 8 6 5 4 3 2 1 0",
+        "0|2b 6f1 ad 202b 200f 627 40 10800 2f 2b 32 9 391 200b 61 31 2d 200b 24 5b0 10800|0 1 10 9 8 7 6 5 4 11 20 19 18 16 12 14 15",
+        "0|200b 31 5d0 300 2b 5d1 26 24 202c 32 2026 202c 661 21 2d 23 3a 9 628 24 200f|1 16 15 14 13 12 10 7 9 6 5 4 3 2 17 20 19 18",
+        "0|62 23 2f 5d1 2c 2068 2d 662 9 32 21 3a 23 391 29 202d 2d 5d1 628|0 1 2 3 4 6 7 8 9 10 11 12 13 14 16 17 18",
+        "1|20 10800 6f1 64b 2c 29 661 200f 29 202a 20 62 64b 1f600 2d 5d1 661 23|10 11 12 13 14 16 15 17 8 7 6 5 4 2 3 1 0",
+        "-1|202e 2067 1e900 2e 24 31 64b 200e 200b 2069 2068 627 202e 31 2c 20 2066 32 9 391|17 15 14 13 11 4 5 6 7 3 2 18 19",
+        "0|61c 25 62 2e 200b 200b 40 2067 5d1 1f600 20 2026 40 202d 2c 5d1 9 61 627|0 1 2 3 6 14 15 12 11 10 9 8 16 17 18",
+        "1|200e 200f 2b 31 661 3c 9 202e 4e00 232a 29 3008 628 5d0 2e 2069 662 20|17 16 14 13 12 11 10 9 8 6 5 3 4 2 1 0",
+        "1|200b 9 24 29 23 2069 200f 62 200b 3a 2026 5d0 202b 20 9 40 3a 2b 2329|18 17 16 15 14 13 11 10 9 7 6 4 3 2 1",
+        "0|23 10800 21 2066 25 2066 1f600 64b 2b 23 391 200b 2067 61 32 9 2068 2d 627 662 202c 628|0 1 2 4 6 7 8 9 10 13 14 15 21 19 18 17",
+        "-1|5b0 202a 2d 24 200e 40 4e00 2b 2d 5d1 20 200b 31 661 6f1 2026 29 5b|0 2 3 4 5 6 7 8 12 13 14 10 9 15 16 17",
+        "1|5d1 62 627 9 2069 26 40 5d1 62 202c 2066 2b 24 61c 2069 64b 26 2329 2c|18 17 16 15 11 12 13 8 7 6 5 3 2 1 0",
+        "-1|10800 2026 7b 6f1 21 ad 2f 661 2b 24 24 5d1 2067 9 200b 232a 9 ad 627|18 16 15 13 11 10 9 8 7 6 4 3 2 1 0",
+        "1|1e900 202e 627 5b0 202d 1e900 200b 5d0 202e 200b 2067 200e 3a 9 391 2d 2069 627 391 1e900 20 628|21 20 19 18 17 15 14 13 5 7 11 12 3 2 0",
+        "0|5d0 661 202a 627 627 200f 200e 627 24 5d0 4e00 29 2c 20 9 62 31 662 ad 31 391|1 5 4 3 6 9 8 7 10 11 12 0 13 14 15 16 17 19 20",
+        "1|627 6f1 2f 3a 2f 2066 202b 7b 40 2069 ad 7b 2069 391 1f600 2329 5d1 662 5d0 627 1f600 23|21 20 19 18 17 16 15 14 13 11 8 7 4 3 2 1 0"]
+
+from_hex(s: string) -> int {
+    v = 0
+    for (i = 0; i < string.length(s); i++) {
+        c = string.char_at(s, i)
+        v = v * 16 + (if c >= 97 { c - 87 } else { c - 48 })
+    }
+    return v
+}
+
+main() {
+    println("test_bidi: lines that go from the right")
+    same("Hebrew", seen("שלום"), "םולש")
+    same("two words", seen("שלום עולם"), "םלוע םולש")
+    same("one in an English line", seen("Say שלום now"), "Say םולש now")
+    same("a number stays as it is", seen("בשנת 1948 קם"), "םק 1948 תנשב")
+    same("a bracket is turned", seen("(אב)"), "(בא)")
+    same("one in an English line is not", seen("x (אב) y"), "x (בא) y")
+    same("a price", seen("מחיר: 1,250.00 או"), "וא 1,250.00 :ריחמ")
+    same("Arabic", seen("سلام"), "مالس")
+    same("nothing", seen(""), "")
+    ok("English is plain", bidi.plain("Hello, 12 (x)") == 1)
+    ok("so are accents, Chinese and an emoji", bidi.plain("café 日本語 👋 – “x”") == 1)
+    ok("Hebrew is not", bidi.plain("abc ש") == 0)
+    ok("nor is a mark that turns a line", bidi.plain("abc\xe2\x80\xaedef") == 0)
+    ok("bytes that are no text do no harm", bidi.line("\xd7", -1).order.len == 1 && bidi.line("\xff\xf0\x9f", -1).order.len == 3)
+
+    wrong = 0
+    for (i = 0; i < CASES.len; i++) {
+        parts = string.split(CASES[i], "|")
+        base, _b = string.to_int(string.string_array_get(parts, 0))
+        chars = string.split(string.string_array_get(parts, 1), " ")
+        text = ""
+        for (k = 0; k < string.string_array_size(chars); k++) { text = "${text}${font.utf8_encode(from_hex(string.string_array_get(chars, k)))}" }
+        l = bidi.line(text, base)
+        got = ""
+        for (k = 0; k < l.order.len; k++) { got = if k == 0 { "${l.order[k]}" } else { "${got} ${l.order[k]}" } }
+        if string.equals(got, string.string_array_get(parts, 2)) != 1 { wrong++; println("  ${CASES[i]}: got ${got}") }
+        string.string_array_free(chars)
+        string.string_array_free(parts)
+    }
+    ok("${CASES.len} lines as ICU and FriBidi have them", wrong == 0)
+
+    // As it is set. DejaVu Sans Bold has Arabic letters, and no Hebrew ones.
+    f = font.font_load("fonts/DejaVuSans-Bold.ttf")
+    line = "سلام abc"
+    lay, n = font.font_text_layout(f, line)
+    ok("a glyph for each character", n == 8)
+    ok("the English word is on the left", floatarr.get_unchecked(lay, 0) as int == font.font_glyph_index(f, 97) && floatarr.get_unchecked(lay, 1) == 0.0)
+    ok("the first letter is the last on the right", floatarr.get_unchecked(lay, 14) as int == font.font_glyph_index(f, 0x633))
+    floatarr.free(lay)
+    wide = font.font_text_width(f, line)
+    o = font.font_text_outlines(f, line, 2)
+    ok("outlines and width agree", font.outl_adv(o) == wide && wide > 0.0)
+    font.outl_free(o)
+    w = font.font_text_spans(f, line, 0, 8)
+    ok("the Arabic word is the right part of it", w.len == 2 && w[0] > 0.0 && w[1] == wide)
+    e = font.font_text_spans(f, line, 9, 12)
+    ok("the English word is the left part", e.len == 2 && e[0] == 0.0 && e[1] < w[0])
+    both = font.font_text_spans(f, "abc سلام def", 2, 8)
+    ok("part of each is two parts", both.len == 4 && both[1] < both[2])
+    p = font.font_text_spans(f, "one two", 4, 7)
+    ok("a word of a plain line", p.len == 2 && p[0] > 0.0 && p[1] - font.font_text_width(f, "one two") < 0.01 && p[1] > p[0])
+    ok("no part, none", font.font_text_spans(f, line, 3, 3).len == 0)
+    dot = font.font_text_width(f, "سَ")
+    ok("a mark over a letter takes no room", dot == font.font_text_width(f, "س"))
+    println("test_bidi: all passed")
+}

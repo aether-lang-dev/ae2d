@@ -12,7 +12,8 @@
 //   - scripts whose letters change shape or place beside each other (Arabic,
 //     Devanagari, Thai, ...): glyph by glyph they are wrong, not plain;
 //   - the whole of a line with any right-to-left letter in it. Where its parts
-//     go is the bidirectional algorithm's to say, and the system has that.
+//     go vg.bidi could say as well; but most such lines are in scripts that
+//     join their letters, and those only the system can.
 //
 // The spaces between two runs of the system's are in them.
 // The cases worked out by moi's ports (ChezMoi), for Open Sans.

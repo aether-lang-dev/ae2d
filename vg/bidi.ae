@@ -1,0 +1,492 @@
+// vg/bidi.ae: a line with right-to-left letters in it, put in the order it is
+// seen in: the Unicode Bidirectional Algorithm (UAX #9), isolates and paired
+// brackets too.
+//
+// Text is kept in the order it is read. Hebrew and Arabic are read from the
+// right, and a number or an English word inside them from the left, so the
+// first letter of a line may be its last on the page. vg.font asks here where
+// each goes and then sets its glyphs side by side, as it does any others.
+// What this is not: shaping. Arabic letters come out in order, and each by
+// itself.
+//
+//   if bidi.plain(s) == 0 {
+//       l = bidi.line(s, -1)
+//       for (i = 0; i < l.order.len; i++) { ... l.cps[l.order[i]] ... }
+//   }
+
+import std.string
+import vg.biditables (KINDS, MIRRORED, BRACKETS)
+
+exports (Line, plain, line, mirrored, kind_of)
+
+// A line, character by character as it is read. `at` is where each begins, in
+// bytes, and one more for the end; `levels` its embedding level, which is odd
+// for one that goes from right to left. `order` names them from the left of
+// the page to the right, without those that are not seen and only steer.
+struct Line { base: int, cps: int[], at: int[], levels: int[], order: int[] }
+
+const L = 0
+const R = 1
+const AL = 2
+const EN = 3
+const ES = 4
+const ET = 5
+const AN = 6
+const CS = 7
+const NSM = 8
+const BN = 9
+const B = 10
+const S = 11
+const WS = 12
+const ON = 13
+const LRE = 14
+const LRO = 15
+const RLE = 16
+const RLO = 17
+const PDF = 18
+const LRI = 19
+const RLI = 20
+const FSI = 21
+const PDI = 22
+
+// 1 when the line is seen in the order it is read: nothing in it goes from the
+// right, or says that something does. Nearly every line, and soon told.
+plain(s: string) -> int {
+    n = string.length(s)
+    for (i = 0; i < n; i++) {
+        b = string_char_at_n(s, n, i) & 0xFF
+        // The first right-to-left letter there is, U+0590, begins with 0xD6;
+        // and there is none from U+1000 to U+1FFF or from U+3000 to U+EFFF.
+        if b < 0xD6 || b == 0xE1 || (b >= 0xE3 && b <= 0xEE) { continue }
+        cp, next = unicode_at(s, n, i)
+        k = kind_of(cp)
+        if k == R || k == AL || k == AN || (k >= LRE && k <= PDI) { return 0 }
+        i = next - 1
+    }
+    return 1
+}
+
+extern string_char_at_n(str: string, n: int, index: int) -> int
+
+// The character at byte i and where the next begins; U+FFFD for what is none.
+unicode_at(s: string, n: int, i: int) -> (int, int) {
+    b = string_char_at_n(s, n, i) & 0xFF
+    if b < 0x80 { return b, i + 1 }
+    more = 0
+    cp = 0
+    if b >= 0xC2 && b <= 0xDF { more = 1; cp = b & 31 }
+    if b >= 0xE0 && b <= 0xEF { more = 2; cp = b & 15 }
+    if b >= 0xF0 && b <= 0xF4 { more = 3; cp = b & 7 }
+    if more == 0 || i + more >= n { return 0xFFFD, i + 1 }
+    for (k = 1; k <= more; k++) {
+        c = string_char_at_n(s, n, i + k) & 0xFF
+        if (c & 0xC0) != 0x80 { return 0xFFFD, i + 1 }
+        cp = cp << 6 | (c & 63)
+    }
+    return cp, i + more + 1
+}
+
+// What a character is to the algorithm (the numbers are in vg/biditables.ae).
+kind_of(cp: int) -> int {
+    low = 0
+    high = KINDS.len - 1
+    while low < high {
+        mid = (low + high + 1) / 2
+        if (KINDS[mid] >> 5) <= cp { low = mid } else { high = mid - 1 }
+    }
+    return KINDS[low] & 31
+}
+
+// "(" for ")": what a character is drawn as where the line goes from the right.
+mirrored(cp: int) -> int {
+    low = 0
+    high = MIRRORED.len / 2 - 1
+    while low <= high {
+        mid = (low + high) / 2
+        had = MIRRORED[mid * 2]
+        if had == cp { return MIRRORED[mid * 2 + 1] }
+        if had < cp { low = mid + 1 } else { high = mid - 1 }
+    }
+    return cp
+}
+
+_filled(n: int, with: int) -> int[] {
+    let xs: int[] = []
+    for (i = 0; i < n; i++) { xs.push(with) }
+    return xs
+}
+
+_starts(k: int) -> bool { return k == LRI || k == RLI || k == FSI }
+_unseen(k: int) -> bool { return k == BN || (k >= LRE && k <= PDF) }
+// Of no side of its own: what N1 and N2 find one for.
+_neutral(k: int) -> bool { return k == B || k == S || k == WS || k == ON || _starts(k) || k == PDI }
+
+// The side of the first letter that has one, from `from` up to `to`: 1 right,
+// 0 left, -1 for none. What is isolated in between does not count.
+_first_side(kinds: int[], pair: int[], from: int, to: int) -> int {
+    for (i = from; i < to; i++) {
+        k = kinds[i]
+        if k == L { return 0 }
+        if k == R || k == AL { return 1 }
+        if k == B { return -1 }
+        if _starts(k) { if pair[i] < 0 { return -1 }; i = pair[i] }
+    }
+    return -1
+}
+
+// The line `s`. `base` is which way it goes as a whole: 0 from the left, 1
+// from the right, -1 by its first letter that has a side.
+line(s: string, base: int) -> Line {
+    let cps: int[] = []
+    let at: int[] = []
+    let kinds: int[] = []
+    n = string.length(s)
+    for (i = 0; i < n; ) {
+        cp, next = unicode_at(s, n, i)
+        cps.push(cp)
+        at.push(i)
+        kinds.push(kind_of(cp))
+        i = next
+    }
+    at.push(n)
+    count = cps.len
+
+    // BD9: the PDI of each isolate, and the other way.
+    pair = _filled(count, -1)
+    open = _filled(count, 0)
+    deep = 0
+    for (i = 0; i < count; i++) {
+        if _starts(kinds[i]) { open[deep] = i; deep++ }
+        if kinds[i] == PDI && deep > 0 {
+            deep--
+            from = open[deep]
+            pair[from] = i
+            pair[i] = from
+        }
+    }
+    side = base
+    if side < 0 { side = _first_side(kinds, pair, 0, count) }
+    if side < 0 { side = 0 }
+
+    now = _filled(count, 0)          // what each is by now
+    for (i = 0; i < count; i++) { now[i] = kinds[i] }
+    levels = _filled(count, side)
+    _explicit(kinds, pair, now, levels, side)
+    _sequences(cps, kinds, pair, now, levels, side)
+    _ends_of_line(kinds, levels, side)
+    return Line { base: side, cps: cps, at: at, levels: levels, order: _order(kinds, levels) }
+}
+
+// X1 to X8: the marks that steer.
+_explicit(kinds: int[], pair: int[], now: int[], levels: int[], side: int) {
+    // What is open, the innermost at `top`: its level, the side it forces on
+    // all in it or -1, and whether it is an isolate. 125 levels are allowed.
+    level = _filled(128, side)
+    force = _filled(128, -1)
+    alone = _filled(128, 0)
+    top = 0
+    over_isolates = 0
+    over_marks = 0
+    isolates = 0
+    for (i = 0; i < kinds.len; i++) {
+        k = kinds[i]
+        here = level[top]
+        if k == LRE || k == RLE || k == LRO || k == RLO {
+            levels[i] = here
+            want = if k == RLE || k == RLO { (here + 1) | 1 } else { (here + 2) & ~1 }
+            if want <= 125 && over_isolates == 0 && over_marks == 0 {
+                top++
+                level[top] = want
+                force[top] = if k == LRO { L } else { if k == RLO { R } else { -1 } }
+                alone[top] = 0
+            } else { if over_isolates == 0 { over_marks++ } }
+            continue
+        }
+        if _starts(k) {
+            levels[i] = here
+            if force[top] >= 0 { now[i] = force[top] }
+            right = if k == RLI { 1 } else { 0 }
+            if k == FSI {
+                end = if pair[i] >= 0 { pair[i] } else { kinds.len }
+                if _first_side(kinds, pair, i + 1, end) == 1 { right = 1 }
+            }
+            want = if right == 1 { (here + 1) | 1 } else { (here + 2) & ~1 }
+            if want <= 125 && over_isolates == 0 && over_marks == 0 {
+                isolates++
+                top++
+                level[top] = want
+                force[top] = -1
+                alone[top] = 1
+            } else { over_isolates++ }
+            continue
+        }
+        if k == PDI {
+            if over_isolates > 0 { over_isolates-- } else {
+                if isolates > 0 {
+                    over_marks = 0
+                    while alone[top] == 0 { top-- }
+                    top--
+                    isolates--
+                }
+            }
+            levels[i] = level[top]
+            if force[top] >= 0 { now[i] = force[top] }
+            continue
+        }
+        if k == PDF {
+            levels[i] = here
+            if over_isolates == 0 {
+                if over_marks > 0 { over_marks-- } else {
+                    if alone[top] == 0 && top > 0 { top-- }
+                }
+            }
+            continue
+        }
+        if k == B { levels[i] = side; continue }
+        levels[i] = here
+        if k != BN && force[top] >= 0 { now[i] = force[top] }
+    }
+}
+
+// X10: what is at one level and runs on, over anything isolated in it, is
+// settled together.
+_sequences(cps: int[], kinds: int[], pair: int[], now: int[], levels: int[], side: int) {
+    n = kinds.len
+    next = _filled(n, -1)
+    follows = _filled(n, 0)
+    was = _filled(n, -1)        // the seen one before, and after
+    then = _filled(n, -1)
+    last = -1
+    for (i = 0; i < n; i++) {
+        if _unseen(kinds[i]) { continue }
+        was[i] = last
+        if last >= 0 { then[last] = i }
+        last = i
+    }
+    for (i = 0; i < n; i++) {
+        if _unseen(kinds[i]) { continue }
+        j = then[i]
+        to = -1
+        if j >= 0 && levels[j] == levels[i] { to = j } else {
+            if _starts(kinds[i]) && pair[i] >= 0 { to = pair[i] }
+        }
+        next[i] = to
+        if to >= 0 { follows[to] = 1 }
+    }
+    // (as the marks left them: each that is settled changes its own)
+    set = _filled(n, 0)
+    for (i = 0; i < n; i++) { set[i] = levels[i] }
+    for (i = 0; i < n; i++) {
+        if _unseen(kinds[i]) || follows[i] == 1 { continue }
+        let seq: int[] = []
+        for (j = i; j >= 0; j = next[j]) { seq.push(j) }
+        end = seq[seq.len - 1]
+        mine = set[i]
+        before = if was[i] >= 0 { set[was[i]] } else { side }
+        after = side
+        if then[end] >= 0 && !(_starts(kinds[end]) && pair[end] < 0) { after = set[then[end]] }
+        sos = if before > mine { before & 1 } else { mine & 1 }
+        eos = if after > mine { after & 1 } else { mine & 1 }
+        _weak(seq, now, sos)
+        _brackets(seq, cps, kinds, now, mine & 1, sos)
+        _neutrals(seq, now, mine & 1, sos, eos)
+        // I1, I2
+        for (k = 0; k < seq.len; k++) {
+            t = now[seq[k]]
+            if (mine & 1) == 0 {
+                if t == R { levels[seq[k]] = mine + 1 }
+                if t == AN || t == EN { levels[seq[k]] = mine + 2 }
+            } else {
+                if t == L || t == EN || t == AN { levels[seq[k]] = mine + 1 }
+            }
+        }
+    }
+}
+
+// W1 to W7: marks, numbers and what is written in them.
+_weak(seq: int[], now: int[], sos: int) {
+    n = seq.len
+    last = sos
+    for (i = 0; i < n; i++) {
+        t = now[seq[i]]
+        if t == NSM {
+            t = last
+            if _starts(last) || last == PDI { t = ON }
+            now[seq[i]] = t
+        }
+        last = t
+    }
+    letter = sos
+    for (i = 0; i < n; i++) {
+        t = now[seq[i]]
+        if t == L || t == R || t == AL { letter = t }
+        if t == EN && letter == AL { now[seq[i]] = AN }
+    }
+    for (i = 0; i < n; i++) { if now[seq[i]] == AL { now[seq[i]] = R } }
+    for (i = 1; i < n - 1; i++) {
+        t = now[seq[i]]
+        a = now[seq[i - 1]]
+        z = now[seq[i + 1]]
+        if a == z && ((a == EN && (t == ES || t == CS)) || (a == AN && t == CS)) { now[seq[i]] = a }
+    }
+    for (i = 0; i < n; i++) {
+        if now[seq[i]] != ET { continue }
+        to = i
+        while to < n && now[seq[to]] == ET { to++ }
+        number = (i > 0 && now[seq[i - 1]] == EN) || (to < n && now[seq[to]] == EN)
+        for (j = i; j < to; j++) { now[seq[j]] = if number { EN } else { ON } }
+        i = to - 1
+    }
+    letter = sos
+    for (i = 0; i < n; i++) {
+        t = now[seq[i]]
+        if t == ES || t == CS { now[seq[i]] = ON }
+        if t == L || t == R { letter = t }
+        if t == EN && letter == L { now[seq[i]] = L }
+    }
+}
+
+// The side a letter or a number counts as having; -1 for neither.
+_side_of(t: int) -> int {
+    if t == L { return 0 }
+    if t == R || t == EN || t == AN { return 1 }
+    return -1
+}
+
+// N0: a pair of brackets is of one side.
+_brackets(seq: int[], cps: int[], kinds: int[], now: int[], mine: int, sos: int) {
+    wants = _filled(63, 0)      // the closing one of each that is open, and where that is
+    where = _filled(63, 0)
+    deep = 0
+    pairs = _filled(seq.len, -1)
+    found = 0
+    for (i = 0; i < seq.len; i++) {
+        if now[seq[i]] != ON { continue }
+        cp = _plain_bracket(cps[seq[i]])
+        closes = _closes(cp)
+        if closes > 0 {
+            if deep == 63 { break }
+            wants[deep] = closes
+            where[deep] = i
+            deep++
+            continue
+        }
+        at = deep - 1
+        while at >= 0 && wants[at] != cp { at-- }
+        if at < 0 { continue }
+        pairs[where[at]] = i
+        found = 1
+        deep = at
+    }
+    if found == 0 { return }
+    for (i = 0; i < seq.len; i++) {
+        to = pairs[i]
+        if to < 0 { continue }
+        same = 0
+        other = 0
+        for (j = i + 1; j < to; j++) {
+            d = _side_of(now[seq[j]])
+            if d == mine { same = 1; break }
+            if d >= 0 { other = 1 }
+        }
+        if same == 0 && other == 0 { continue }
+        side = mine
+        if same == 0 {
+            before = sos
+            for (j = i - 1; j >= 0; j--) {
+                d = _side_of(now[seq[j]])
+                if d >= 0 { before = d; break }
+            }
+            if before != mine { side = before }
+        }
+        _set_bracket(seq, kinds, now, i, side)
+        _set_bracket(seq, kinds, now, to, side)
+    }
+}
+
+// The marks on a bracket go with it.
+_set_bracket(seq: int[], kinds: int[], now: int[], i: int, side: int) {
+    now[seq[i]] = side
+    for (j = i + 1; j < seq.len; j++) {
+        if kinds[seq[j]] != NSM { break }
+        now[seq[j]] = side
+    }
+}
+
+_plain_bracket(cp: int) -> int {
+    if cp == 0x2329 { return 0x3008 }
+    if cp == 0x232A { return 0x3009 }
+    return cp
+}
+
+// The bracket that closes this one, 0 when it opens none.
+_closes(cp: int) -> int {
+    for (i = 0; i < BRACKETS.len; i += 2) { if BRACKETS[i] == cp { return _plain_bracket(BRACKETS[i + 1]) } }
+    return 0
+}
+
+// N1, N2: what has no side has that of both its neighbours, or the line's.
+_neutrals(seq: int[], now: int[], mine: int, sos: int, eos: int) {
+    n = seq.len
+    for (i = 0; i < n; i++) {
+        if !_neutral(now[seq[i]]) { continue }
+        to = i
+        while to < n && _neutral(now[seq[to]]) { to++ }
+        before = if i > 0 { _side_of(now[seq[i - 1]]) } else { sos }
+        after = if to < n { _side_of(now[seq[to]]) } else { eos }
+        side = if before == after { before } else { mine }
+        for (j = i; j < to; j++) { now[seq[j]] = side }
+        i = to - 1
+    }
+}
+
+// L1: what ends the line, and what is round a tab, is the line's own.
+_ends_of_line(kinds: int[], levels: int[], side: int) {
+    ends = 1
+    for (i = kinds.len - 1; i >= 0; i--) {
+        k = kinds[i]
+        if k == B || k == S { levels[i] = side; ends = 1; continue }
+        if k == WS || _starts(k) || k == PDI || _unseen(k) {
+            if ends == 1 { levels[i] = side }
+            continue
+        }
+        ends = 0
+    }
+}
+
+// L2: from the highest level down, each run of it or above is turned round.
+_order(kinds: int[], levels: int[]) -> int[] {
+    let order: int[] = []
+    top = 0
+    for (i = 0; i < kinds.len; i++) {
+        k = kinds[i]
+        if _unseen(k) { continue }
+        order.push(i)
+        if levels[i] > top { top = levels[i] }
+    }
+    for (at = top; at > 0; at--) {
+        for (i = 0; i < order.len; i++) {
+            if levels[order[i]] < at { continue }
+            to = i
+            while to < order.len && levels[order[to]] >= at { to++ }
+            a = i
+            z = to - 1
+            while a < z {
+                t = order[a]
+                order[a] = order[z]
+                order[z] = t
+                a++
+                z--
+            }
+            i = to
+        }
+    }
+    // The marks of an isolate go last: they kept what is on their two sides
+    // apart.
+    let seen: int[] = []
+    for (i = 0; i < order.len; i++) {
+        k = kinds[order[i]]
+        if !_starts(k) && k != PDI { seen.push(order[i]) }
+    }
+    return seen
+}

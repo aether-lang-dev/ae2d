@@ -8,12 +8,14 @@
 // By itself so that vg.host can measure a text with no toolkit to ask. An app
 // uses these by way of vg, which has them under the same names.
 
-exports ( use_font, font_chosen, outline_font, system_face, system_face_of, text_face, face_polypath )
+exports ( use_font, font_chosen, outline_font, system_face, system_face_of, text_face, face_with, face_polypath )
 
 import std.string
 import std.map
+import std.fs
 import std.mem
 import std.os (os_getenv)
+import std.dl
 import vg.font
 import vg.geom.polypath
 
@@ -309,6 +311,120 @@ _named_face_path(g: int, st: int, i: int) -> string {
     if i == 8 { return "/usr/share/fonts/liberation-${dir}/${lib}${tail}.ttf" }              // Fedora
     if i == 9 { return "/usr/local/share/fonts/Liberation/${lib}${tail}.ttf" }               // FreeBSD
     return ""
+}
+
+// face_with(cp, bold, italic): a face that has the character `cp`, for a text
+// in a script the chosen one has not: the outline font itself, if it has it,
+// the plain face in that style, then the one fontconfig names (Linux, the
+// BSDs), then the places other systems keep a face for each script. Null when
+// there is none. Kept by character, and each file read once.
+face_with(cp: int, bold: int, italic: int) -> ptr {
+    if g_with == null { g_with = map.new() }
+    key = "${cp} ${bold} ${italic}"
+    if map.has(g_with, key) == 1 { return map.get_raw(g_with, key) }
+    fh = _face_with(cp, bold, italic)
+    _w = map.put(g_with, key, fh)
+    return fh
+}
+
+var g_with: ptr = null
+
+_face_with(cp: int, bold: int, italic: int) -> ptr {
+    if _has(g_font, cp) { return g_font }
+    fh = text_face("sans-serif", bold, italic, 0)
+    if _has(fh, cp) { return fh }
+    path, index = _fontconfig_with(cp, bold, italic)
+    if string.length(path) > 0 {
+        fh = _file_face(path, index)
+        if _has(fh, cp) { return fh }
+    }
+    let places: string[] = [
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/Library/Fonts/Arial Unicode.ttf",
+        "/System/Library/Fonts/Apple Symbols.ttf",
+        "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/Nirmala.ttc", "C:/Windows/Fonts/Nirmala.ttf",
+        "C:/Windows/Fonts/LeelawUI.ttf", "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/YuGothR.ttc",
+        "C:/Windows/Fonts/malgun.ttf", "C:/Windows/Fonts/ebrima.ttf", "C:/Windows/Fonts/seguisym.ttf",
+        "/system/fonts/NotoSansHebrew-Regular.ttf", "/system/fonts/NotoNaskhArabic-Regular.ttf",
+        "/system/fonts/NotoSansDevanagari-VF.ttf", "/system/fonts/NotoSansDevanagari-Regular.otf",
+        "/system/fonts/NotoSansThai-Regular.ttf", "/system/fonts/NotoSansCJK-Regular.ttc"]
+    for (i = 0; i < places.len; i++) {
+        fh = _file_face(places[i], 0)
+        if _has(fh, cp) { return fh }
+    }
+    return null
+}
+
+// The face has the character, and as an outline (an emoji may be a picture).
+_has(fh: ptr, cp: int) -> bool {
+    if fh == null { return false }
+    gid = font.font_glyph_index(fh, cp)
+    if gid == 0 { return false }
+    o = font.font_glyph_outlines(fh, gid, 1)
+    n = font.outl_npts(o)
+    font.outl_free(o)
+    return n > 0 || cp == 32 || cp == 0xA0 || (cp >= 0x2000 && cp <= 0x200F) || cp == 0x3000
+}
+
+// A file's face, read once; null when it is not here or cannot be read.
+_file_face(path: string, index: int) -> ptr {
+    if g_files == null { g_files = map.new() }
+    file = "${index} ${path}"
+    if map.has(g_files, file) == 1 { return map.get_raw(g_files, file) }
+    ptr fh = null
+    if fs.exists(path) == 1 {
+        fh = font.font_load_face(path, index)
+        if font.font_ok(fh) != 1 { fh = null }
+    }
+    _f = map.put(g_files, file, fh)
+    return fh
+}
+
+// The file fontconfig draws `cp` from, and which face of it. The library is
+// asked for by name, so that nothing has to be linked with it.
+_fontconfig_with(cp: int, bold: int, italic: int) -> (string, int) {
+    lib = dl.open_raw("libfontconfig.so.1")
+    if lib == null { lib = dl.open_raw("libfontconfig.so") }
+    if lib == null { return "", 0 }
+    parse = dl.symbol_raw(lib, "FcNameParse")
+    substitute = dl.symbol_raw(lib, "FcConfigSubstitute")
+    defaults = dl.symbol_raw(lib, "FcDefaultSubstitute")
+    match_ = dl.symbol_raw(lib, "FcFontMatch")
+    get_string = dl.symbol_raw(lib, "FcPatternGetString")
+    get_integer = dl.symbol_raw(lib, "FcPatternGetInteger")
+    destroy = dl.symbol_raw(lib, "FcPatternDestroy")
+    if parse == null || substitute == null || defaults == null || match_ == null || get_string == null ||
+        get_integer == null || destroy == null { return "", 0 }
+    parse_f = parse as fn(string) -> ptr
+    substitute_f = substitute as fn(ptr, ptr, int) -> int
+    defaults_f = defaults as fn(ptr) -> void
+    match_f = match_ as fn(ptr, ptr, ptr) -> ptr
+    string_f = get_string as fn(ptr, string, int, ptr) -> int
+    integer_f = get_integer as fn(ptr, string, int, ptr) -> int
+    destroy_f = destroy as fn(ptr) -> void
+    weight = if bold == 1 { 200 } else { 80 }
+    slant = if italic == 1 { 100 } else { 0 }
+    pat = parse_f("sans-serif:charset=${_hex(cp)}:weight=${weight}:slant=${slant}:scalable=true")
+    if pat == null { return "", 0 }
+    _s = substitute_f(null, pat, 0)
+    defaults_f(pat)
+    out = malloc(16)
+    mem.set_int(out, 0, 0)
+    got = match_f(null, pat, out)
+    path = ""
+    index = 0
+    if got != null {
+        if string_f(got, "file", 0, out) == 0 { path = string.from_cstr(mem.get_ptr_unchecked(out, 0)) }
+        if integer_f(got, "index", 0, out) == 0 { index = mem.get_int(out, 0) & 0xFFFF }
+        destroy_f(got)
+    }
+    free(out)
+    destroy_f(pat)
+    return path, index
+}
+
+_hex(n: int) -> string {
+    low = string.substring("0123456789abcdef", n & 15, (n & 15) + 1)
+    return if n < 16 { low } else { "${_hex(n >> 4)}${low}" }
 }
 
 outline_font() -> ptr {
