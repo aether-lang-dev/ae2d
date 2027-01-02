@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # The Aether the gallery is drawn with; a repository variable overrides.
-      AETHER_REF: ${{ vars.AETHER_REF || 'v0.1060.0' }}
+      AETHER_REF: ${{ vars.AETHER_REF || 'v0.1061.0' }}
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}

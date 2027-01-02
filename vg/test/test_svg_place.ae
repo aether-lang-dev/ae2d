@@ -1,0 +1,135 @@
+// test_svg_place.ae — what an SVG says of a shape for where it is (style
+// sheets with combinators and the like), and of its strokes and words:
+// vector-effect, context-stroke, paint-order, textLength, writing-mode.
+
+import vg
+import vg.svg.loader
+import vg.svg.parser
+import vg.svg.select
+import vg.backend.record
+import std.string
+import std.list
+import std.math
+
+extern exit(code: int)
+
+ok(label: string, good: bool) {
+    if good { println("  PASS: ${label}") } else { println("  FAIL: ${label}"); exit(1) }
+}
+
+same(label: string, got: string, want: string) { ok("${label}: '${got}' for '${want}'", string.equals(got, want) == 1) }
+
+near(label: string, got: string, want: float) {
+    v, e = string.to_float(got)
+    ok("${label}: ${got} for ${want}", string.length(e) == 0 && math.abs_float(v - want) < 0.02)
+}
+
+drawn(body: string) -> ptr {
+    b = record.backend_new()
+    _ = loader.load_svg(b, "<svg viewBox='0 0 100 100' width='100' height='100'>${body}</svg>", 100.0, 100.0)
+    return b
+}
+
+fills(css: string, body: string) -> string {
+    b = drawn("<style>${css}</style>${body}")
+    out = ""
+    for (i = 0; i < record.backend_call_count(b); i++) { out = "${out} ${record.backend_opt_get(b, i, "fillColor")}" }
+    return string.trim(out)
+}
+
+const R = "<rect x='1' y='1' width='5' height='5'/>"
+
+selectors() {
+    two = "<g class='k'>${R}<g>${R}</g></g>"
+    same("a child", fills("rect { fill: red } g.k > rect { fill: blue }", two), "blue red")
+    same("a descendant", fills("g.k rect { fill: blue }", "${two}${R}"), "blue blue black")
+    same("an attribute", fills("rect[data-a=\"1\"] { fill: blue }", "<rect data-a='1' width='5' height='5'/><rect data-a='2' width='5' height='5'/>"), "blue black")
+    same("an attribute there at all", fills("[data-a] { fill: blue }", "<rect data-a='' width='5' height='5'/>${R}"), "blue black")
+    same("first-child", fills("rect:first-child { fill: blue }", "<g>${R}${R}</g>"), "blue black")
+    same("last-child", fills("rect:last-child { fill: blue }", "<g>${R}${R}</g>"), "black blue")
+    same("nth-child", fills("rect:nth-child(2n+1) { fill: blue }", "<g>${R}${R}${R}</g>"), "blue black blue")
+    same("the next", fills("circle + rect { fill: blue }", "<g><circle r='2' fill='red'/>${R}${R}</g>"), "red blue black")
+    same("those after", fills("circle ~ rect { fill: blue }", "<g>${R}<circle r='2' fill='red'/>${R}${R}</g>"), "black red blue blue")
+    same("not", fills("rect:not(.k) { fill: blue }", "<rect class='k' width='5' height='5'/>${R}"), "black blue")
+    same("a tag with a class", fills("rect.k { fill: blue }", "<rect class='k' width='5' height='5'/>${R}"), "blue black")
+    same("any", fills("g > * { fill: blue }", "<g>${R}</g>${R}"), "blue black")
+    same("a list of them", fills("g > rect, circle { fill: blue }", "<g>${R}</g><circle r='2'/>${R}"), "blue blue black")
+    same("the heavier wins, not the later", fills("g.k > rect { fill: blue } rect { fill: red }", two), "blue red")
+    same("the later of equals", fills("g > rect { fill: red } g > rect { fill: blue }", "<g>${R}</g>"), "blue")
+    same("an id over both", fills("#a { fill: blue } g.k > rect.b { fill: red }", "<g class='k'><rect id='a' class='b' width='5' height='5'/></g>"), "blue")
+    same("!important over that", fills("rect { fill: blue !important } g > rect#a { fill: red }", "<g><rect id='a' width='5' height='5'/></g>"), "blue")
+    same("over an attribute, as in CSS", fills("rect { fill: blue }", "<rect fill='red' width='5' height='5'/><rect fill='red' style='fill:green' width='5' height='5'/>"), "blue green")
+    b = drawn("<rect fill='red' style='fill:green' width='5' height='5'/>")
+    same("and its own style over its attribute", record.backend_opt_get(b, 0, "fillColor"), "green")
+    same("which a selector may still ask for", fills("[fill=red] { fill: blue } [fill=red] + rect { fill: green }", "<rect fill='red' width='5' height='5'/>${R}"), "blue green")
+    same("in any case of its letters", fills("rect { FiLl: oRaNgE }", "${R}<circle r='2' style='FiLl: ReD'/>"), "orange red")
+    b = drawn("<style type='text/else'>rect { fill: red }</style>${R}")
+    same("a sheet in another language is nothing", record.backend_opt_get(b, 0, "fillColor"), "black")
+    same("no such pseudo is nobody's", fills("g > rect:hover { fill: red }", "<g>${R}</g>"), "black")
+    same("a comment, and an @media passed over", fills("/* g > { */ @media print { rect { fill: red } } g > rect { fill: blue }", "<g>${R}</g>"), "blue")
+    same("a polygon is one still", fills("g > polygon { fill: blue }", "<g><polygon points='0,0 5,0 5,5'/></g>"), "blue")
+    same("on a group, for what is in it", fills("svg > g:last-child { fill: blue }", "<g>${R}</g><g>${R}</g>"), "black blue")
+}
+
+strokes() {
+    b = drawn("<g transform='scale(8)'><rect width='5' height='5' fill='none' stroke='red' stroke-width='2' vector-effect='non-scaling-stroke'/><rect width='5' height='5' fill='none' stroke='red' stroke-width='2'/></g>")
+    near("as thick as it says", record.backend_opt_get(b, 0, "strokeWidth"), 2.0)
+    near("the next one is scaled", record.backend_opt_get(b, 1, "strokeWidth"), 16.0)
+    b = drawn("<g transform='scale(4)' vector-effect='non-scaling-stroke'><path d='M0 0L9 9' stroke='red' stroke-width='2'/></g>")
+    near("a group's is not its shapes'", record.backend_opt_get(b, 0, "strokeWidth"), 8.0)
+    b = drawn("<style>path { vector-effect: non-scaling-stroke }</style><path transform='scale(4)' d='M0 0L9 9' stroke='red' stroke-width='3'/>")
+    near("by a sheet", record.backend_opt_get(b, 0, "strokeWidth"), 3.0)
+
+    m = "<defs><marker id='m' overflow='visible' markerWidth='4' markerHeight='4'><path d='M0 0L4 2L0 4z' fill='context-stroke' stroke='context-fill'/></marker></defs>"
+    b = drawn("${m}<path d='M0 0L50 50' fill='none' stroke='red' marker-end='url(#m)'/><path d='M0 9L50 50' fill='green' stroke='blue' marker-end='url(#m)'/>")
+    ok("two lines and their heads", record.backend_call_count(b) == 4)
+    same("red's is red", record.backend_opt_get(b, 1, "fillColor"), "red")
+    same("with no outline, the line having no fill", record.backend_opt_get(b, 1, "strokeColor"), "")
+    same("blue's is blue", record.backend_opt_get(b, 3, "fillColor"), "blue")
+    same("outlined in its fill", record.backend_opt_get(b, 3, "strokeColor"), "green")
+}
+
+words() {
+    t = "x='10' y='50' font-size='20' fill='gold' stroke='navy' stroke-width='4'"
+    b = drawn("<text ${t}>Hi</text><text ${t} paint-order='stroke'>Hi</text>")
+    ok("once, and then twice", record.backend_call_count(b) == 3)
+    same("the outline first", record.backend_opt_get(b, 1, "color"), "none")
+    same("in its colour", record.backend_opt_get(b, 1, "strokeColor"), "navy")
+    same("then the words", record.backend_opt_get(b, 2, "color"), "gold")
+    same("with none", record.backend_opt_get(b, 2, "strokeColor"), "")
+
+    b = drawn("<text x='10' y='50' font-size='20' textLength='80'>abc</text>")
+    ok("a letter at a time", record.backend_call_count(b) == 3)
+    near("from where it is", record.backend_opt_get(b, 0, "x"), 10.0)
+    c, _c = string.to_float(record.backend_opt_get(b, 2, "x"))
+    ok("to as far as it says, the last of them within: ${c}", c > 75.0 && c < 85.0)
+    b = drawn("<text x='90' y='50' font-size='20' text-anchor='end' textLength='80'>abc</text>")
+    near("from its end", record.backend_opt_get(b, 0, "x"), 10.0)
+
+    b = drawn("<text x='10' y='50' font-size='20' textLength='80' lengthAdjust='spacingAndGlyphs'>HH</text>")
+    if string.equals(record.backend_kind(b, 0), "path") == 1 {
+        ok("one picture of them", record.backend_call_count(b) == 1)
+    } else { println("  SKIP: letters stretched (no outline font on this machine)") }
+
+    b = drawn("<text x='50' y='10' font-size='20' writing-mode='vertical-rl'>ab</text>")
+    ok("one run", record.backend_call_count(b) == 1)
+    near("on its side", record.backend_opt_get(b, 0, "angle"), 90.0)
+    near("from the top", record.backend_opt_get(b, 0, "y"), 10.0)
+    x, _e = string.to_float(record.backend_opt_get(b, 0, "x"))
+    ok("its middle on the line: ${x}", x > 40.0 && x < 49.0)
+    b = drawn("<g style='writing-mode: vertical-rl'><text x='50' y='10' font-size='20'>縦書a</text></g>")
+    ok("two that stand, and a letter", record.backend_call_count(b) == 3)
+    same("upright", record.backend_opt_get(b, 0, "angle"), "")
+    near("the second is an em down", record.backend_opt_get(b, 1, "y"), 10.0 + 20.0 * 1.88)
+    near("the letter after both", record.backend_opt_get(b, 2, "y"), 50.0)
+    b = drawn("<text x='50' y='50' font-size='20' text-anchor='middle' writing-mode='tb'>縦書</text>")
+    near("half above", record.backend_opt_get(b, 0, "y"), 30.0 + 20.0 * 0.88)
+}
+
+main() {
+    println("=== test_svg_place ===")
+    selectors()
+    strokes()
+    words()
+    println("ok")
+}
