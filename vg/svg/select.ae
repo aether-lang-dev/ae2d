@@ -38,6 +38,8 @@ const IS_ROOT = 7
 const IS_EMPTY = 8
 const NEVER = 9
 
+const FIRM = "-css-firm"   // what a sheet says !important of it, until _overrule
+
 struct Test {
     kind: int
     name: string
@@ -199,6 +201,7 @@ _rule(s: *Sheet, sel: string, body: string) {
     r.weight = weight
     r.said = css.parse_decl_block(body, 0)
     r.firm = css.parse_decl_block(body, 1)
+    if map.size(r.firm) > 0 { s.plain = 0 }   // (vg.grammar.css takes all alike)
     // In its place: after all that weigh no more.
     later = list.new()
     while list.size(s.rules) > 0 {
@@ -509,8 +512,50 @@ _overrule(s: *Sheet, node: ptr) {
         if s.plain == 1 { map.remove(a, css.CSS_SAID) }
     }
     own, _o = map.get_string(a, "style")
-    if own != null { _without(a, own) }
+    if own != null {
+        firm, _f = map.get_string(a, FIRM)
+        if firm != null || string.contains(own, "!") == 1 {
+            own = _own_left(own, firm)
+            _ = map.put(a, "style", string.copy(own))
+        }
+        _without(a, own)
+    }
+    map.remove(a, FIRM)
     for (i = 0; i < parser.node_child_count(node); i++) { _overrule(s, parser.node_child_at(node, i)) }
+}
+
+// An element's own style= less what the sheet says !important of it, but where
+// its own is !important too; and with that word gone, which is no part of a
+// value.
+_own_left(own: string, firm: string) -> string {
+    sheet = null
+    if firm != null { sheet = css.parse_decl_block(firm) } else { sheet = map.new() }
+    mine = css.parse_decl_block(own, 0)
+    sure = css.parse_decl_block(own, 1)
+    sb = strbuilder.new(string.length(own) + 1)
+    ks, _k = map.keys(mine)
+    for (i = 0; i < map.keys_size(ks); i++) {
+        k = map.keys_get(ks, i)
+        if map.has(sheet, k) == 1 || map.has(sure, k) == 1 { continue }
+        v, _v = map.get_string(mine, k)
+        _ = strbuilder.append(sb, "${k}:${v};")
+    }
+    map.keys_free(ks)
+    _declare(sb, sure)
+    map.free(sheet)
+    map.free(mine)
+    map.free(sure)
+    return strbuilder.finish(sb)
+}
+
+_declare(sb: ptr, m: ptr) {
+    ks, _k = map.keys(m)
+    for (i = 0; i < map.keys_size(ks); i++) {
+        k = map.keys_get(ks, i)
+        v, _v = map.get_string(m, k)
+        _ = strbuilder.append(sb, "${k}:${v};")
+    }
+    map.keys_free(ks)
 }
 
 _without(a: ptr, said: string) {
@@ -527,6 +572,7 @@ _without(a: ptr, said: string) {
 _apply(s: *Sheet, node: @keep ptr, way: ptr) {
     if _element(node) == 0 { return }
     said = null
+    firm = null
     for (pass = 0; pass < 2; pass++) {
         for (i = 0; i < list.size(s.rules); i++) {
             it, _ = list.get(s.rules, i)
@@ -537,19 +583,23 @@ _apply(s: *Sheet, node: @keep ptr, way: ptr) {
             if _ends_at(r.parts, list.size(r.parts), node, way, 0) == 0 { continue }
             if said == null { said = map.new() }
             css.merge_into(said, from, 1)
+            if pass == 1 {
+                if firm == null { firm = map.new() }
+                css.merge_into(firm, from, 1)
+            }
         }
     }
     if said != null {
         sb = strbuilder.new(64)
-        ks, _k = map.keys(said)
-        for (i = 0; i < map.keys_size(ks); i++) {
-            k = map.keys_get(ks, i)
-            v, _v = map.get_string(said, k)
-            _ = strbuilder.append(sb, "${k}:${v};")
-        }
-        map.keys_free(ks)
+        _declare(sb, said)
         map.free(said)
         _ = map.put(parser.node_attrs(node), css.CSS_SAID, strbuilder.finish(sb))
+    }
+    if firm != null {
+        sb = strbuilder.new(64)
+        _declare(sb, firm)
+        map.free(firm)
+        _ = map.put(parser.node_attrs(node), FIRM, strbuilder.finish(sb))
     }
     _ = list.add(way, node)
     for (i = 0; i < parser.node_child_count(node); i++) { _apply(s, parser.node_child_at(node, i), way) }
