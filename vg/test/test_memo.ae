@@ -1,0 +1,196 @@
+// test_memo.ae — a shape as it was is given to the backend as it was, with
+// nothing worked out again (vg/module.ae's VgMemo), and nothing that could
+// make it come out otherwise is missed: after each of the changes below, a
+// scene flushed many times draws, to the byte, what a new one does that has
+// had the same changes and was never flushed before.
+
+import std.string
+import std.map
+import vg
+import vg (circle, rect, rrect, path, line, g, fill, stroke, opacity, transform, css_id, css_class, css, defs, dash, linecap, fill_rule, bind_pos, bind_fill, visible_when, clip_rect, clip_path, blend)
+import vg.offscreen
+import vg.offscreen (offscreen, frame, offscreen_free, offscreen_scene, pixel_at)
+import vg.backend.dispatch
+import vg.grammar.factories
+
+extern exit(code: int)
+extern malloc(size: int) -> ptr
+extern free(p: ptr)
+
+const W: int = 120
+const CHANGES: int = 27
+
+struct Made {
+    off: ptr
+    outer: ptr
+    inner: ptr
+    dot: ptr
+    box: ptr
+    soft: ptr
+    leaf: ptr
+    rule: ptr
+    bound: ptr
+    x: float
+    shown: int
+    tint: string
+}
+
+say(label: string, ok: int) {
+    if ok == 1 { println("  PASS: ${label}") } else { println("  FAIL: ${label}"); exit(1) }
+}
+
+// Every kind a flush keeps, in two groups, one shape of each the changes name.
+new_one() -> *Made {
+    m = malloc(sizeof(Made)) as *Made
+    m.off = offscreen(W, W)
+    m.x = 20.0
+    m.shown = 1
+    m.tint = "teal"
+    at = frame(m.off)
+    defs(at, "<linearGradient id='sky'><stop offset='0' stop-color='navy'/><stop offset='1' stop-color='gold'/></linearGradient>")
+    rect(at, 0, 0, W, W) { fill("white") }
+    o = g(at)
+    m.outer = o
+    m.dot = circle(o, 30, 30, 14)
+    fill(m.dot, "crimson")
+    m.box = rect(o, 50, 10, 30, 20)
+    fill(m.box, "url(#sky)")
+    i = g(o)
+    m.inner = i
+    m.soft = rrect(i, 10, 60, 40, 25, 6)
+    stroke(m.soft, "black", 2)
+    m.leaf = path(i, "M60 60 C 70 40 100 60 90 90 L 60 90 Z M 70 65 h10 v10 h-10 z")
+    m.rule = line(i, 5, 110, 115, 100)
+    stroke(m.rule, "purple", 3)
+    m.bound = circle(at, 20, 100, 6)
+    bind_pos(m.bound) callback { p = map.new(); _ = map.put(p, "cx", "${m.x}"); return p }
+    bind_fill(m.bound) callback { return m.tint }
+    visible_when(m.leaf) callback { return m.shown }
+    return m
+}
+
+// The same view box, on a canvas this wide and high.
+sized(px: float) -> ptr {
+    o = factories.opts_new()
+    factories.opts_set_view_box(o, "0 0 ${W} ${W}")
+    factories.opts_set_width(o, px)
+    factories.opts_set_height(o, px)
+    return factories.create_aevg_context(o)
+}
+
+change(m: *Made, k: int) -> string {
+    if k == 0  { return "nothing" }
+    if k == 1  { fill(m.dot, "green"); return "a fill" }
+    if k == 2  { stroke(m.dot, "black", 1); return "a stroke" }
+    if k == 3  { stroke(m.dot, "black", 4); return "a stroke's width alone" }
+    if k == 4  { opacity(m.soft, 0.5); return "an opacity" }
+    if k == 5  { transform(m.box, "rotate(10 65 20)"); return "a transform" }
+    if k == 6  { transform(m.outer, "translate(5 3)"); return "the transform of a group round it" }
+    if k == 7  { fill(m.inner, "orange"); return "a fill it inherits" }
+    if k == 8  { fill(m.outer, "red"); return "one it inherits from further out, which another beats" }
+    if k == 9  { css(vg.vg_root(offscreen_scene(m.off)), "path { fill: olive }"); return "a CSS rule" }
+    if k == 10 { css(vg.vg_root(offscreen_scene(m.off)), "path { fill: navy }"); return "the same rule saying another thing" }
+    if k == 11 { css(vg.vg_root(offscreen_scene(m.off)), ".hot { fill: #f0f } #one { fill: #0ff }"); return "rules no shape has asked for" }
+    if k == 12 { css_class(m.leaf, "hot"); return "a class" }
+    if k == 13 { css_id(m.leaf, "one"); return "an id" }
+    if k == 14 { defs(vg.vg_root(offscreen_scene(m.off)), "<linearGradient id='sky'><stop offset='0' stop-color='red'/><stop offset='1' stop-color='lime'/></linearGradient>"); return "a gradient made another" }
+    if k == 15 { fill(m.dot, "url(#late)"); return "a gradient there is none of" }
+    if k == 16 { defs(vg.vg_root(offscreen_scene(m.off)), "<radialGradient id='late'><stop offset='0' stop-color='white'/><stop offset='1' stop-color='black'/></radialGradient>"); return "and now there is" }
+    if k == 17 { dash(m.rule, "6 3"); linecap(m.rule, "round"); return "a dash" }
+    if k == 18 { fill_rule(m.leaf, "evenodd"); return "a fill rule" }
+    if k == 19 { m.x = 70.0; return "the place it is bound to" }
+    if k == 20 { m.shown = 0; return "hidden" }
+    if k == 21 { m.shown = 1; clip_rect(m.leaf, 60, 60, 20, 20); return "shown, and clipped" }
+    if k == 22 { opacity(m.inner, 0.6); return "the opacity of a group" }
+    if k == 23 { blend(m.soft, "multiply"); return "a blend" }
+    if k == 24 { m.tint = "maroon"; return "the colour it is bound to" }
+    if k == 25 { transform(m.outer, "translate(9 3)"); return "a group moved along alone" }
+    vg.scene_set_ctx(offscreen_scene(m.off), sized(W * 0.5))
+    return "the scene shown at another size"
+}
+
+same(a: *Made, b: *Made) -> int {
+    _ = offscreen.pixels(a.off)     // (the new one is drawn once, by who calls)
+    for (y = 0; y < W; y++) {
+        for (x = 0; x < W; x++) {
+            r1, g1, b1, a1 = pixel_at(a.off, x, y)
+            r2, g2, b2, a2 = pixel_at(b.off, x, y)
+            if r1 != r2 || g1 != g2 || b1 != b2 || a1 != a2 {
+                println("       at ${x},${y}: ${r1} ${g1} ${b1} ${a1}, and ${r2} ${g2} ${b2} ${a2} when new")
+                return 0
+            }
+        }
+    }
+    return 1
+}
+
+struct Seen { ops: int, again: int }
+
+main() {
+    println("=== vg: a shape as it was ===")
+    old = new_one()
+    for (k = 0; k < CHANGES; k++) {
+        what = change(old, k)
+        fresh = new_one()
+        for (j = 0; j <= k; j++) { _ = change(fresh, j) }
+        _ = offscreen.pixels(fresh.off)
+        // (the first flush after a change, the one that keeps, and two after)
+        ok = 1
+        for (n = 0; n < 4; n++) { if same(old, fresh) == 0 { println("       flush ${n + 1}"); ok = 0 } }
+        say("after: ${what}", ok)
+        offscreen_free(fresh.off)
+        free(fresh as ptr)
+    }
+
+    // And it is given again, not worked out: the third flush gives the kept
+    // ops, marked here, and the fourth the same ones.
+    seen = malloc(sizeof(Seen)) as *Seen
+    seen.ops = 0
+    seen.again = 0
+    be = dispatch.backend_make(seen as ptr) callback |h: ptr, _op: int, opts: ptr| {
+        s = h as *Seen
+        s.ops = s.ops + 1
+        if map.has(opts, "mark") == 1 { s.again = s.again + 1 }
+        _ = map.put(opts, "mark", "1")
+        return null
+    }
+    off = offscreen(50, 50)
+    at = frame(off)
+    rect(at, 0, 0, 50, 50) { fill("white") }
+    grp = g(at)
+    fill(grp, "red")
+    circle(grp, 10, 10, 5) {}
+    path(grp, "M0 0L9 9L0 9Z") {}
+    far = line(grp, 0, 0, 9, 9)
+    stroke(far, "black", 1)
+    sc = offscreen_scene(off)
+    vg.scene_set_backend(sc, be)
+    for (n = 0; n < 3; n++) { vg.vg_flush(sc) }
+    say("worked out while it is new (${seen.again})", seen.again == 0 && seen.ops == 12)
+    vg.vg_flush(sc)
+    say("then given again (${seen.again} of 4)", seen.again == 4)
+    stroke(far, "red", 1)
+    vg.vg_flush(sc)
+    say("all but what changed (${seen.again - 4} of 4)", seen.again == 7)
+    fill(grp, "red")
+    vg.vg_flush(sc)
+    say("the same said again is no change (${seen.again - 7} of 4)", seen.again == 10)
+    offscreen_free(off)
+    offscreen_free(old.off)
+
+    // A clip in units of the shape's box is fitted to the box, at each flush.
+    cut = offscreen(40, 40)
+    c_at = frame(cut)
+    defs(c_at, "<clipPath id='left' clipPathUnits='objectBoundingBox'><rect width='.5' height='1'/></clipPath>")
+    sq = path(c_at, "M 10 10 L 30 10 L 30 30 L 10 30 Z")
+    fill(sq, "red")
+    clip_path(sq, "url(#left)")
+    for (n = 0; n < 4; n++) {
+        _ = offscreen.pixels(cut)
+        _r1, _g1, _b1, a1 = pixel_at(cut, 15, 20)
+        _r2, _g2, _b2, a2 = pixel_at(cut, 25, 20)
+        say("flush ${n + 1}: the left half of it, and not the right (${a1}, ${a2})", a1 == 255 && a2 == 0)
+    }
+    offscreen_free(cut)
+    println("ALL PASSED")
+}

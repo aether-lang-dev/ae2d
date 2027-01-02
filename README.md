@@ -172,6 +172,11 @@ sun = kept("sun", "") callback |at| { circle(at, 0, 0, 40) { fill("gold") } }
 transform(sun, "translate(${x} ${y})")
 ```
 
+And a circle, rectangle, line or path that is as it was at the last flush, in a
+`kept` or in any scene flushed again, is given to the backend as it was: its
+style, colours and points are not worked out again until something they came
+from changes.
+
 It needs no window. What it would ask of a program that has one, such as the
 width of the system's own text, is in `vg/host.ae`, with answers of its own
 for a program that has none. aether-ui is the toolkit it came from and has the

@@ -247,6 +247,7 @@ gradient_units_on_canvas(gdef: ptr, box: ptr) -> (float, float, float, float, fl
 emit_gradient_for(ctx: ptr, style: ptr, opts: ptr, source_key: string, prefix: string, box: ptr) -> int {
     gid = style_grad_id_of(style, source_key)
     if string.length(gid) == 0 { return 0 }
+    context.ctx_ask_paint(ctx, 1)
     if context.has_gradient(ctx, gid) == 0 { return 0 }
     gdef = context.get_gradient(ctx, gid)
     if gdef == null { return 0 }
