@@ -97,6 +97,12 @@ from_hex(s: string) -> int {
     return v
 }
 
+glyphs(f: ptr, s: string) -> int {
+    lay, n = font.font_text_layout(f, s)
+    floatarr.free(lay)
+    return n
+}
+
 main() {
     println("test_bidi: lines that go from the right")
     same("Hebrew", seen("שלום"), "םולש")
@@ -153,5 +159,7 @@ main() {
     ok("no part, none", font.font_text_spans(f, line, 3, 3).len == 0)
     dot = font.font_text_width(f, "سَ")
     ok("a mark over a letter takes no room", dot == font.font_text_width(f, "س"))
+    ok("a mark that only steers is not drawn, in a plain line either", glyphs(f, "\xe2\x80\x8eHi there") == 8)
+    ok("nor is a place a line may break at, or a byte order mark", glyphs(f, "Hi\xe2\x80\x8b there") == 8 && glyphs(f, "\xef\xbb\xbfHi there") == 8)
     println("test_bidi: all passed")
 }

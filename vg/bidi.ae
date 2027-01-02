@@ -50,7 +50,8 @@ const FSI = 21
 const PDI = 22
 
 // 1 when the line is seen in the order it is read: nothing in it goes from the
-// right, or says that something does. Nearly every line, and soon told.
+// right, or says that something does, or is there and not seen. Nearly every
+// line, and soon told.
 plain(s: string) -> int {
     n = string.length(s)
     for (i = 0; i < n; i++) {
@@ -61,6 +62,7 @@ plain(s: string) -> int {
         cp, next = unicode_at(s, n, i)
         k = kind_of(cp)
         if k == R || k == AL || k == AN || (k >= LRE && k <= PDI) { return 0 }
+        if k == BN || cp == 0x200E { return 0 }         // not seen, so not to be set
         i = next - 1
     }
     return 1
